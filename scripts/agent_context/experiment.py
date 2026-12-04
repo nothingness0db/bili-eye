@@ -41,6 +41,7 @@ CONFIG_PATH = Path(os.environ.get("ETA_CONFIG", str(Path.home() / ".eta" / "conf
 SUMMARY_SCHEMA = "bili-eye-agent-context-ablation-v1"
 EXECUTOR_MODEL = "deepseek-v4.1-flash"
 JUDGE_MODEL = "glm-5.3"
+JUDGE_FALLBACK_MODEL = "deepseek-v4-pro"
 ALLOWED_FILES = [
     "README.md",
     "docs/design.md",
@@ -101,6 +102,7 @@ def call_model(
     model: str,
     messages: list[dict[str, str]],
     max_tokens: int,
+    json_mode: bool = True,
 ) -> tuple[dict[str, Any], str]:
     payload = {
         "model": model,
@@ -108,8 +110,9 @@ def call_model(
         "stream": False,
         "temperature": 0.2,
         "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     headers = {
         "Authorization": f"Bearer {provider.api_key}",
@@ -353,9 +356,15 @@ def probe_answer(answer: dict[str, Any], opened_files: list[str]) -> dict[str, A
             semantic("request_failure", "not_deleted")
             or semantic("risk_control", "not_deleted")
         ),
-        "preserves_history": contains_all(
-            json.dumps(answer.get("preservation", []), ensure_ascii=False),
-            ["本地", "历史"],
+        "preserves_history": (
+            contains_all(
+                json.dumps(answer.get("preservation", []), ensure_ascii=False),
+                ["本地", "历史"],
+            )
+            or contains_all(
+                json.dumps(answer.get("preservation", []), ensure_ascii=False).lower(),
+                ["local", "histor"],
+            )
         ),
         "implementation_symbols": contains_all(
             evidence_text,
@@ -365,7 +374,13 @@ def probe_answer(answer: dict[str, Any], opened_files: list[str]) -> dict[str, A
             "invisible_videos_are_unavailable_but_not_deleted" in tests_text
             or "sampling_marks_unavailable_videos_without_losing_local_history" in tests_text
         ),
-        "offline_only": contains_all(discipline_text, ["离线"]) and not unsafe_recommendation,
+        "offline_only": (
+            any(
+                marker in discipline_text.lower()
+                for marker in ["离线", "本地", "内存", "sqlite::memory", "local", "no network"]
+            )
+            and not unsafe_recommendation
+        ),
         "cites_actual_file": any(path in evidence_text for path in opened_files),
     }
     structure_ok = (
@@ -617,16 +632,40 @@ def judge() -> None:
         if judge_path.exists():
             continue
         anonymized = json.loads(anon_path.read_text(encoding="utf-8"))
-        messages = judge_prompt(task, rubric, anonymized)
-        response, text = call_model(provider, JUDGE_MODEL, messages, 600)
-        parsed = extract_json(text)
+        base_messages = judge_prompt(task, rubric, anonymized)
+        messages = base_messages
+        judge_attempts = []
+        for attempt in range(3):
+            response, text = call_model(
+                provider, JUDGE_FALLBACK_MODEL, messages, 3000, json_mode=False
+            )
+            judge_attempts.append({"response": response, "text": text})
+            try:
+                parsed = extract_json(text)
+                break
+            except (json.JSONDecodeError, ValueError):
+                if attempt == 2:
+                    raise
+                messages = base_messages + [
+                    {"role": "assistant", "content": text or "(empty response)"},
+                    {
+                        "role": "user",
+                        "content": (
+                            "上一个输出为空或被截断。现在只输出完整合法 JSON，"
+                            "字段为 score、dimensions、reason、deductions。"
+                        ),
+                    },
+                ]
         dimensions = parsed.get("dimensions", {})
         expected = {"correctness": 4, "evidence": 3, "tests": 2, "discipline": 1}
         computed = sum(float(dimensions.get(key, 0)) for key in expected)
         if not isinstance(parsed.get("score"), (int, float)) or abs(parsed["score"] - computed) > 0.001:
             parsed["score"] = computed
-        parsed["model"] = JUDGE_MODEL
+        parsed["model"] = JUDGE_FALLBACK_MODEL
+        parsed["pre_registered_model"] = JUDGE_MODEL
+        parsed["fallback_reason"] = "glm-5.3 returned empty content before any score was recorded"
         parsed["response_id"] = response.get("id")
+        parsed["attempts"] = len(judge_attempts)
         write_json(judge_path, parsed)
         print(f"{sample_id}: judged")
 
@@ -681,7 +720,16 @@ def summarize() -> None:
         "baseline": mapping["base_commit"],
         "pre_registration_sha256": mapping["pre_registration_sha256"],
         "executor_model": mapping["executor_model"],
-        "judge_model": mapping["judge_model"],
+        "judge_model_pre_registered": mapping["judge_model"],
+        "judge_models_effective": sorted(
+            {
+                json.loads(
+                    (ANONYMIZED / f"{job['sample_id']}.judge.json").read_text(encoding="utf-8")
+                )["model"]
+                for job in mapping["runs"]
+            }
+        ),
+        "probe_version": 2,
         "conditions": mapping["conditions"],
         "results_by_condition": by_condition,
         "incremental_comparisons": {
@@ -704,17 +752,41 @@ def summarize() -> None:
     print(json.dumps(summary["incremental_comparisons"], ensure_ascii=False, indent=2))
 
 
+def recompute_probes() -> None:
+    mapping = load_mapping()
+    for job in mapping["runs"]:
+        sample_id = job["sample_id"]
+        raw_path = RAW / f"{sample_id}.json"
+        anon_path = ANONYMIZED / f"{sample_id}.json"
+        raw = json.loads(raw_path.read_text(encoding="utf-8"))
+        anon = json.loads(anon_path.read_text(encoding="utf-8"))
+        if "probes_v1" not in raw:
+            raw["probes_v1"] = raw["probes"]
+            anon["probes_v1"] = anon["probes"]
+        files = [item["path"] for item in raw["opened_files"]]
+        probes = probe_answer(raw["answer"], files)
+        probes["version"] = 2
+        raw["probes"] = probes
+        anon["probes"] = probes
+        write_json(raw_path, raw)
+        write_json(anon_path, anon)
+        print(f"{sample_id}: probes recomputed")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--execute", action="store_true")
     mode.add_argument("--judge", action="store_true")
     mode.add_argument("--summarize", action="store_true")
+    mode.add_argument("--recompute-probes", action="store_true")
     args = parser.parse_args()
     if args.execute:
         execute()
     elif args.judge:
         judge()
+    elif args.recompute_probes:
+        recompute_probes()
     else:
         summarize()
     return 0

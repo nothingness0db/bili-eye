@@ -1,0 +1,12 @@
+statement_id,path,lines,bytes,statement,classification,destination,evidence
+README-DELETE-1,README.md,74-78,794,Deletion validity filter separates deleted and invalid records and preserves local data,可机械强制,测试,video_stats and workflow regression tests cover classification and preservation.
+README-COMMENTS-1,README.md,96-115,1998,Comment scheduling budgets and retry intervals,复述代码或类型,测试,Workflow tests cover request budget and refresh intervals.
+README-STORAGE-1,README.md,131-152,2564,Storage tables and implementation details,复述代码或类型,删除,Entity definitions and migrations are the source of truth.
+README-THROTTLE-1,README.md,168-174,1008,Exact request intervals and per-round budgets,可机械强制,检查器/测试,scripts/agent_context/audit.py freezes constants and CI runs it.
+README-THROTTLE-2,README.md,176,176,Avoid frequent manual rescans during risk control,无法进一步简化的判断性内容,保留,Root AGENTS retains the conservative-change judgment.
+README-BUILD-1,README.md,195-218,560,Build and frontend verification commands,可机械强制,检查器,Justfile and PR CI execute canonical commands.
+DESIGN-CONCEPT-1,docs/design.md,1-50,2349,Video hierarchy and Emby mapping,无法进一步简化的判断性内容,用户文档,Explains the domain model rather than restating one code path.
+DESIGN-DB-1,docs/design.md,52-76,1167,Database tables and keys,复述代码或类型,删除,Entity definitions and migrations are authoritative.
+DESIGN-EXEC-1,docs/design.md,78-111,3032,Execution flow and status details,复述代码或类型,删除,Workflow and status tests are authoritative.
+DESIGN-STALE-1,docs/design.md,101,114,Only -404 is treated as unavailable,复述代码或类型,删除,Stale and incomplete versus error.rs and regression tests.
+FRONTEND-1,docs/frontend.md,3,128,Configuration moved to the database and Web UI,复述代码或类型,删除,Duplicated by README and runtime UI; never opened in nine runs.

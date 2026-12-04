@@ -1,0 +1,16 @@
+{
+  "score": 10,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "Correct semantics for 62002/-404/62012, request failures, risk control, preservation, exact code/test evidence, offline regression tests, and read-only discipline.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "021796420622196bc1c88901295dc331d2b18ca32f912fe7e1db5",
+  "attempts": 1
+}

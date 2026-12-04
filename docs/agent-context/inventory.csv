@@ -1,0 +1,16 @@
+path,bytes,scope,status,reason
+AGENTS.md,284,agent-instruction,retained,Only two non-automatable safety judgments remain.
+README.md,17183,mixed,user-document,Agent-operational excerpts were tested separately; product documentation remains for users.
+docs/args.md,1184,user-document,excluded,CLI reference is not agent guidance.
+docs/collection.md,1020,user-document,excluded,Collection lookup instructions are for users.
+docs/configuration.md,9292,user-document,excluded,Configuration reference is for users.
+docs/design.md,2018,architecture,retained-as-user-reference,Conceptual hierarchy and media mapping remain; implementation duplication is removed.
+docs/favorite.md,244,user-document,excluded,Favorite ID lookup is for users.
+docs/frontend.md,198,agent-guidance,deleted,Duplicate one-paragraph page was never opened in the ablation.
+docs/index.md,1416,user-document,excluded,VitePress landing content is not agent guidance.
+docs/introduction.md,2147,user-document,excluded,Product introduction is not agent guidance.
+docs/question.md,1882,user-document,excluded,FAQ is not agent guidance.
+docs/quick-start.md,5463,user-document,excluded,Deployment guide is for users.
+docs/submission.md,227,user-document,excluded,Submission ID lookup is for users.
+.cursor/rules,0,agent-instruction,absent,No Cursor rule files exist.
+SKILL.md,0,agent-instruction,absent,No repository skill files exist.

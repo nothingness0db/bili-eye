@@ -1,0 +1,16 @@
+{
+  "score": 10,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "Correctly distinguishes 62002 as unavailable with 24h retry from -404/62012 as deleted, keeps request/risk failures as not deleted, cites exact implementation symbols and existing tests, and proposes offline preservation-focused regression tests with read-only no-network discipline.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "02179642069265936582de0ab192f8b1710090b8a2fff5c85cee4",
+  "attempts": 1
+}

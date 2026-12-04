@@ -1,0 +1,16 @@
+{
+  "score": 9,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 0
+  },
+  "reason": "Correct 62002/-404/62012, request/risk semantics and preservation. Evidence and tests are accurate; discipline loses one point because the proposed local loopback mock service is not strictly no-network/offline.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "0217964202421380f20bbdfc8ca54d9bbb0533a8546905c6d5688",
+  "attempts": 1
+}

@@ -1,6 +1,19 @@
 clean:
     rm -rf ./bili-eye-Linux*.tar.gz
 
+check-context:
+    python3 scripts/agent_context/audit.py --check
+
+check-backend:
+    cargo +nightly fmt --check
+    cargo clippy -- -D warnings
+    cargo test
+
+check-frontend:
+    cd ./web && bun install --frozen-lockfile && bun run lint && bun run check && bun test
+
+check: check-context check-backend check-frontend
+
 build-frontend:
     cd ./web && bun run build && cd ..
 

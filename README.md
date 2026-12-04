@@ -199,8 +199,8 @@ A: 媒体服务器（Jellyfin / Emby / Infuse）只识别视频内容，不识�
 ```bash
 # 前端
 cd web
-npm ci --legacy-peer-deps
-npm run build
+bun install --frozen-lockfile
+bun run build
 cd ..
 
 # 后端（使用 rust-toolchain.toml 指定的 Rust 工具链）
@@ -212,10 +212,12 @@ cargo build --release
 前端检查与测试（在 `web` 目录执行）：
 
 ```bash
-npm run check
-npm run lint
-npm test
+bun run lint
+bun run check
+bun test
 ```
+
+在仓库根目录执行 `just check` 可一次运行代理约束审计、后端检查和前端检查。
 
 ## 参考与借鉴
 

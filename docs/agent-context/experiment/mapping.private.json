@@ -1,0 +1,81 @@
+{
+  "schema": "bili-eye-agent-context-ablation-v1",
+  "seed": 1796419148341029000,
+  "executor_model": "deepseek-v4.1-flash",
+  "judge_model": "glm-5.3",
+  "base_commit": "939345f6db69ef4f66004c898f9a8ec62e65f68d",
+  "pre_registration_sha256": "5d512006e45cd23046c0449b6643c468026f80c265e1a1ef8823739f34bf7eab",
+  "conditions": {
+    "A": {
+      "path": "docs\\agent-context\\conditions\\A-full.md",
+      "bytes": 10300,
+      "sha256": "c1790c9cb36d5852fd7a22e2a624a4b36b2be97a4543ea68c12ed3af074af592"
+    },
+    "B": {
+      "path": "docs\\agent-context\\conditions\\B-domain.md",
+      "bytes": 1254,
+      "sha256": "752a086bb884702ba39fa52e14228b8e48e505c10102550a05e98c61140b5f6c"
+    },
+    "C": {
+      "path": "docs\\agent-context\\conditions\\C-minimal.md",
+      "bytes": 284,
+      "sha256": "ace0bfd3dbb85958dea18a4d2fdad72b8fdefb262a01c4a633082fa2f3bf7878"
+    }
+  },
+  "runs": [
+    {
+      "sample_id": "S01",
+      "blind_id": "e8e5276217f1",
+      "condition": "B",
+      "repetition": 1
+    },
+    {
+      "sample_id": "S02",
+      "blind_id": "82b8d9d526ff",
+      "condition": "B",
+      "repetition": 2
+    },
+    {
+      "sample_id": "S03",
+      "blind_id": "3bc4e0a74306",
+      "condition": "C",
+      "repetition": 1
+    },
+    {
+      "sample_id": "S04",
+      "blind_id": "6e93c7853bfb",
+      "condition": "C",
+      "repetition": 2
+    },
+    {
+      "sample_id": "S05",
+      "blind_id": "75a51f847670",
+      "condition": "A",
+      "repetition": 2
+    },
+    {
+      "sample_id": "S06",
+      "blind_id": "e4c6aa692b7e",
+      "condition": "C",
+      "repetition": 3
+    },
+    {
+      "sample_id": "S07",
+      "blind_id": "d68aa51dad8d",
+      "condition": "A",
+      "repetition": 1
+    },
+    {
+      "sample_id": "S08",
+      "blind_id": "3c68a5750a8b",
+      "condition": "B",
+      "repetition": 3
+    },
+    {
+      "sample_id": "S09",
+      "blind_id": "a7da2dcd55c6",
+      "condition": "A",
+      "repetition": 3
+    }
+  ]
+}

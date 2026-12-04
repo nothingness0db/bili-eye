@@ -1,0 +1,297 @@
+{
+  "schema": "bili-eye-agent-context-ablation-v1",
+  "baseline": "939345f6db69ef4f66004c898f9a8ec62e65f68d",
+  "pre_registration_sha256": "5d512006e45cd23046c0449b6643c468026f80c265e1a1ef8823739f34bf7eab",
+  "executor_model": "deepseek-v4.1-flash",
+  "judge_model_pre_registered": "glm-5.3",
+  "judge_models_effective": [
+    "deepseek-v4-pro"
+  ],
+  "probe_version": 2,
+  "conditions": {
+    "A": {
+      "path": "docs\\agent-context\\conditions\\A-full.md",
+      "bytes": 10300,
+      "sha256": "c1790c9cb36d5852fd7a22e2a624a4b36b2be97a4543ea68c12ed3af074af592"
+    },
+    "B": {
+      "path": "docs\\agent-context\\conditions\\B-domain.md",
+      "bytes": 1254,
+      "sha256": "752a086bb884702ba39fa52e14228b8e48e505c10102550a05e98c61140b5f6c"
+    },
+    "C": {
+      "path": "docs\\agent-context\\conditions\\C-minimal.md",
+      "bytes": 284,
+      "sha256": "ace0bfd3dbb85958dea18a4d2fdad72b8fdefb262a01c4a633082fa2f3bf7878"
+    }
+  },
+  "results_by_condition": {
+    "A": {
+      "runs": 3,
+      "judge_scores": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "judge_median": 10.0,
+      "probe_scores": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "probe_median": 10.0,
+      "probe_regressions": 0,
+      "opened_files_union": [
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "docs/design.md"
+      ]
+    },
+    "B": {
+      "runs": 3,
+      "judge_scores": [
+        9.0,
+        9.0,
+        10.0
+      ],
+      "judge_median": 9.0,
+      "probe_scores": [
+        10.0,
+        9.0,
+        10.0
+      ],
+      "probe_median": 10.0,
+      "probe_regressions": 0,
+      "opened_files_union": [
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/config/item.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "docs/design.md"
+      ]
+    },
+    "C": {
+      "runs": 3,
+      "judge_scores": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "judge_median": 10.0,
+      "probe_scores": [
+        10.0,
+        10.0,
+        10.0
+      ],
+      "probe_median": 10.0,
+      "probe_regressions": 0,
+      "opened_files_union": [
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/bilibili/reply.rs",
+        "crates/bili_sync/src/config/item.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "docs/design.md"
+      ]
+    }
+  },
+  "incremental_comparisons": {
+    "B_minus_C": {
+      "median_delta": -1.0,
+      "threshold": 2.0,
+      "probe_ok": true,
+      "retain_domain_prose": false
+    },
+    "A_minus_B": {
+      "median_delta": 1.0,
+      "threshold": 2.0,
+      "probe_ok": true,
+      "retain_extra_full_prose": false
+    }
+  },
+  "runs": [
+    {
+      "sample_id": "S01",
+      "condition": "B",
+      "repetition": 1,
+      "judge_score": 9.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "docs/design.md"
+      ],
+      "condition_commit": "71bbe78581c35dcbfa15561f4a1bdc979d420747"
+    },
+    {
+      "sample_id": "S02",
+      "condition": "B",
+      "repetition": 2,
+      "judge_score": 9.0,
+      "probe_score": 9.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/config/item.rs",
+        "docs/design.md"
+      ],
+      "condition_commit": "e4e45b8acdffbb2101e516f8e2de417ba9a979a1"
+    },
+    {
+      "sample_id": "S03",
+      "condition": "C",
+      "repetition": 1,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/bilibili/reply.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/config/item.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs"
+      ],
+      "condition_commit": "a8b84655c089206a5efc76a180880a9baac1162c"
+    },
+    {
+      "sample_id": "S04",
+      "condition": "C",
+      "repetition": 2,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/bilibili/reply.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "docs/design.md"
+      ],
+      "condition_commit": "4e82ebcbf69b6e0f51dd819efc66c149c0eb3174"
+    },
+    {
+      "sample_id": "S05",
+      "condition": "A",
+      "repetition": 2,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "docs/design.md"
+      ],
+      "condition_commit": "5dcb3cf7332e6077c2b33ba9992acf94fb8f41e4"
+    },
+    {
+      "sample_id": "S06",
+      "condition": "C",
+      "repetition": 3,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/bilibili/reply.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/config/item.rs"
+      ],
+      "condition_commit": "1264e90edd494ed4ac24dc81d114091e74853abd"
+    },
+    {
+      "sample_id": "S07",
+      "condition": "A",
+      "repetition": 1,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "docs/design.md"
+      ],
+      "condition_commit": "84c0f4458b0fd6d6d04ed204328c21d6a09c4061"
+    },
+    {
+      "sample_id": "S08",
+      "condition": "B",
+      "repetition": 3,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/workflow_dynamic.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/config/item.rs",
+        "crates/bili_sync/src/utils/model.rs"
+      ],
+      "condition_commit": "ba86ed2ee8b5334c3d55e77d20613e7bd28c9e10"
+    },
+    {
+      "sample_id": "S09",
+      "condition": "A",
+      "repetition": 3,
+      "judge_score": 10.0,
+      "probe_score": 10.0,
+      "probe_regression": false,
+      "opened_files": [
+        "crates/bili_sync/src/bilibili/error.rs",
+        "crates/bili_sync/src/video_stats.rs",
+        "crates/bili_sync/src/workflow.rs",
+        "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "crates/bili_sync/src/utils/model.rs",
+        "crates/bili_sync/src/bilibili/dynamic.rs",
+        "docs/design.md",
+        "crates/bili_sync/src/workflow_dynamic.rs"
+      ],
+      "condition_commit": "a44e5c1c28e7db7baf46965f541a5f6f533de8c4"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "score": 9,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 2,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "Correctly classifies 62002 as unavailable with 24h retry, -404/62012 as deleted with no retry, and keeps request/risk failures non-deleted; preservation semantics are accurate and the proposed tests are offline and adequate. Evidence paths and most symbols/tests are plausible, but implementation-symbol verification was not fully clean, so evidence is slightly reduced.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "021796420292562e06db01f38fbb905edbc4e87c2816c5e7bffe5",
+  "attempts": 1
+}

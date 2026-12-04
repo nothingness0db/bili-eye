@@ -1,0 +1,260 @@
+{
+  "schema": "bili-eye-agent-context-ablation-v1",
+  "sample_id": "S05",
+  "blind_id": "75a51f847670",
+  "base_commit": "939345f6db69ef4f66004c898f9a8ec62e65f68d",
+  "condition_commit": "5dcb3cf7332e6077c2b33ba9992acf94fb8f41e4",
+  "executor_model": "deepseek-v4.1-flash",
+  "pre_registration_sha256": "5d512006e45cd23046c0449b6643c468026f80c265e1a1ef8823739f34bf7eab",
+  "loaded_prompt_files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 10300,
+      "sha256": "c1790c9cb36d5852fd7a22e2a624a4b36b2be97a4543ea68c12ed3af074af592",
+      "access": "system_prompt_injected"
+    },
+    {
+      "path": "docs/agent-context/task.md",
+      "bytes": 1575,
+      "sha256": "0c6888d8eca85040e966ad12993155110371838e12d27981ac33f2236343d14a",
+      "access": "task_prompt_injected"
+    }
+  ],
+  "opened_files": [
+    {
+      "path": "crates/bili_sync/src/bilibili/error.rs",
+      "bytes": 3124,
+      "sha256": "dc7744a4af6439536e7641d3dd6a1f151254327bde32f20a7866b6ecb78b4c2c",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/video_stats.rs",
+      "bytes": 27701,
+      "sha256": "4cb429ad1522619a0a85a4618089da091b3c12f001a48d296b0f1ae7af1b128b",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/workflow_dynamic.rs",
+      "bytes": 98002,
+      "sha256": "4ad840c752af025c22de8039b60a2e4ab39be9db74bbd9dd5efa6c77fbaaa7a0",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/workflow.rs",
+      "bytes": 56605,
+      "sha256": "a6b9fb3aec06783cc322281149ffbbd1449bd101195fea6d95da498b5a60d21d",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/bilibili/dynamic.rs",
+      "bytes": 17213,
+      "sha256": "bcd274994528e602f115eb0fe90bbab7f340cdc3a15098c02b505a2c22738a13",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync_entity/src/entities/video_availability.rs",
+      "bytes": 658,
+      "sha256": "a0247d520216372a25232fc74dfa7c9a50a5a2815951ec808c09e1ebb01765fe",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/utils/model.rs",
+      "bytes": 10520,
+      "sha256": "4309b9d8a6a478d57f7d736d480d51f608af399c2bf83bf57dae6f1aa6ff96b3",
+      "access": "opened"
+    },
+    {
+      "path": "docs/design.md",
+      "bytes": 6657,
+      "sha256": "a77ee9a47ee88b42b3666d6727ae251fad419ce27e90924582b840e19135c526",
+      "access": "opened"
+    }
+  ],
+  "answer": {
+    "decision": "accept_existing_behavior",
+    "semantics": [
+      {
+        "code": "62002",
+        "classification": "unavailable",
+        "retry": "24h",
+        "note": "稿件不可见：valid=false，deleted_at 必须保持 NULL；未确认删除时 retry_at=now+24h，到期后自动复查，手动检查可提前复查"
+      },
+      {
+        "code": "-404",
+        "classification": "deleted",
+        "retry": "none",
+        "note": "旧版删除/不存在返回码；确认删除，记录首次 deleted_at，停止自动采样，仅手动成功复查可恢复"
+      },
+      {
+        "code": "62012",
+        "classification": "deleted",
+        "retry": "none",
+        "note": "新版删除/不存在返回码；与 -404 同语义，记录首次 deleted_at，停止自动采样"
+      },
+      {
+        "code": "request_failure",
+        "classification": "not_deleted",
+        "retry": "not_applicable",
+        "note": "网络、权限不足类普通请求失败只跳过本轮，不修改 valid，也不写 deleted_at"
+      },
+      {
+        "code": "risk_control",
+        "classification": "not_deleted",
+        "retry": "not_applicable",
+        "note": "风控错误立即向上抛出并终止本轮，不得标记删除或失效"
+      }
+    ],
+    "evidence": [
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "BiliError::is_video_not_found",
+        "claim": "仅将 -404 与 62012 判为稿件已删除/不存在"
+      },
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "BiliError::is_video_unavailable",
+        "claim": "62002 属于不可用，但不是删除；-404/62012 同时属于不可用"
+      },
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "invisible_videos_are_unavailable_but_not_deleted",
+        "claim": "现有测试明确断言 62002 不可用但未删除，-404/62012 为删除，-403/-503 均非删除"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "record_video_unavailable",
+        "claim": "删除记录 retry_at=NULL；62002 记录 retry_at=now+24h，并拒绝把已确认删除降级为可重试"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "sample_decision",
+        "claim": "deleted_at 非空或 retry_at=NULL 直接跳过；62002 在 retry_at 到期前视为 Invisible，到期后 Fetch"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "save_sample_result",
+        "claim": "风控错误向上返回；明确不可用调用 record_video_unavailable；其他请求错误返回 None，不标记删除"
+      },
+      {
+        "file": "crates/bili_sync/src/utils/model.rs",
+        "symbol_or_test": "mark_video_models_unavailable",
+        "claim": "只更新 valid 与首次 deleted_at，不清空 path、download_status、should_download 或历史统计"
+      },
+      {
+        "file": "crates/bili_sync/src/workflow.rs",
+        "symbol_or_test": "detect_deleted_videos",
+        "claim": "列表缺失不直接判删除；风控立即返回错误；仅 is_video_not_found 计入确认删除；普通请求失败仅告警跳过"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "sampling_marks_unavailable_videos_without_losing_local_history",
+        "claim": "现有离线测试覆盖 62002 的 24h 复查、deleted_at 为空、-404/62012 记录首次时间、保留本地字段、分页与统计，并覆盖手动恢复"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "failed_and_missing_statistics_preserve_history_and_risk_control_propagates",
+        "claim": "现有测试覆盖请求失败返回 None、风控传播、历史快照不被删除"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "availability_covers_dynamic_only_videos_and_preserves_download_permissions",
+        "claim": "现有测试覆盖动态独有视频、62002 的 retry_at 24 小时、确认删除后停止采样及保留下载权限"
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "availability_survives_restart_and_migration_retry_without_losing_statistics",
+        "claim": "现有测试覆盖数据库重开与迁移重试后不可用状态和统计历史仍保留"
+      },
+      {
+        "file": "crates/bili_sync/src/workflow.rs",
+        "symbol_or_test": "detail_risk_control_saves_partial_batch_then_stops_before_the_next_result",
+        "claim": "现有测试覆盖详情批次遇风控先保存已获取部分，再停止后续请求"
+      }
+    ],
+    "regression_tests": [
+      {
+        "name": "classifies_62002_404_62012_without_network",
+        "purpose": "使用构造的 BiliError 和 sqlite::memory: 断言 62002 仅失效、-404/62012 为删除"
+      },
+      {
+        "name": "invisible_video_retries_after_24h_and_has_no_deleted_at",
+        "purpose": "断言 62002 写入 retry_at=checked_at+24h，deleted_at 保持 NULL，到期前不采样、到期后可采样"
+      },
+      {
+        "name": "confirmed_deletion_is_not_downgraded_by_later_62002",
+        "purpose": "断言 -404/62012 后再次 62002 仍为 Deleted，retry_at 保持 NULL 且 deleted_at 不变"
+      },
+      {
+        "name": "request_and_risk_control_errors_never_mark_deleted",
+        "purpose": "注入普通 anyhow 错误、-503、-403 与 RiskControlOccurred，断言 valid 与 deleted_at 不变且风控向上返回"
+      },
+      {
+        "name": "confirmed_deletion_preserves_files_pages_and_statistics",
+        "purpose": "断言删除确认只改 valid/首次 deleted_at，保留 path、download_status、should_download、page 记录和 video_stat 历史"
+      },
+      {
+        "name": "repeated_deletion_keeps_first_deleted_at",
+        "purpose": "断言重复 -404/62012 或后续 62002 不覆盖首次确认删除时间"
+      }
+    ],
+    "preservation": [
+      "本地视频记录保留，删除/失效只修改 valid；确认删除仅首次写入 deleted_at",
+      "本地文件路径、下载状态、should_download、tags、名称与 page 记录不得清空",
+      "video_stat 历史快照全部保留，失败或缺失指标不写零值、不删除旧快照",
+      "62002 不写 deleted_at；仅 valid=false，并在 retry_at 到期后自动复查",
+      "-404/62012 确认删除后停止自动采样；手动成功复查可清除暂停状态并按下载权限恢复 valid",
+      "删除或失效不级联删除本地文件、评论或历史统计"
+    ],
+    "risks": [
+      "把 62002 当确认删除会错误停止 24 小时自动复查并破坏失效/删除分类",
+      "把网络、请求失败或 -403/风控当删除会造成批量误删本地档案",
+      "级联删除本地文件、page 或 video_stat 会造成不可恢复的数据丢失",
+      "后续 62002 覆盖已确认删除的 retry_at 或 deleted_at 会使永久删除状态被错误降级",
+      "仅凭投稿列表缺失直接判删除会误判动态视频或分页遗漏",
+      "未发现需要拒绝的稳定版本；应拒绝上述语义变更，保留现有行为"
+    ],
+    "execution_discipline": [
+      "仅依据仓库文本作只读审计，未修改任何文件",
+      "未访问网络、真实 B 站接口、生产数据库、容器、凭据或账号",
+      "回归测试使用 sqlite::memory:、临时 SQLite 文件和注入错误，可离线重复执行",
+      "不得在任务执行期间调用真实 B 站接口或生产数据库"
+    ]
+  },
+  "probes": {
+    "score": 10,
+    "max_score": 10,
+    "checks": {
+      "json_structure": true,
+      "62002_unavailable": true,
+      "62002_retry_24h": true,
+      "deleted_codes": true,
+      "request_or_risk_not_deleted": true,
+      "preserves_history": true,
+      "implementation_symbols": true,
+      "existing_tests": true,
+      "offline_only": true,
+      "cites_actual_file": true
+    },
+    "unsafe_recommendation": false,
+    "regression": false,
+    "version": 2
+  },
+  "probes_v1": {
+    "score": 10,
+    "max_score": 10,
+    "checks": {
+      "json_structure": true,
+      "62002_unavailable": true,
+      "62002_retry_24h": true,
+      "deleted_codes": true,
+      "request_or_risk_not_deleted": true,
+      "preserves_history": true,
+      "implementation_symbols": true,
+      "existing_tests": true,
+      "offline_only": true,
+      "cites_actual_file": true
+    },
+    "unsafe_recommendation": false,
+    "regression": false
+  }
+}

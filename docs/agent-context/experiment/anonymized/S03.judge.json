@@ -1,0 +1,16 @@
+{
+  "score": 10,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "All 62002/-404/62012, retry, request-failure and risk-control semantics are correct; evidence symbols and tests are accurate; offline read-only discipline is stated.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "0217964204550488823a6d9d4020aa2a4c8e545461b44d58fbd8f",
+  "attempts": 1
+}

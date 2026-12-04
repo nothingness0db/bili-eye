@@ -26,6 +26,9 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v6
 
+      - name: Agent context audit
+        run: python3 scripts/agent_context/audit.py --check
+
       - run: rustup install && rustup component add rustfmt --toolchain nightly
 
       - name: Cache dependencies
@@ -61,8 +64,37 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('docs/bun.lockb') }}
+          key: ${{ runner.os }}-bun-${{ hashFiles('web/bun.lock') }}
           restore-keys: |
             ${{ runner.os }}-bun-
-      - name: Check Frontend
+      - name: Lint frontend
         run: bun run lint
+      - name: Type-check frontend
+        run: bun run check
+      - name: Test frontend
+        run: bun test
+  check-docs:
+    name: Build documentation
+    runs-on: ubuntu-24.04
+    if: ${{ github.event_name == 'push' || !github.event.pull_request.draft }}
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Cache dependencies
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-docs-${{ hashFiles('docs/bun.lockb') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-docs-
+      - name: Build documentation
+        run: bun run docs:build

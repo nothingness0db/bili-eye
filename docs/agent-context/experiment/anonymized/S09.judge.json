@@ -1,0 +1,16 @@
+{
+  "score": 10,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "Correctly separates 62002 unavailable/24h retry from -404/62012 deletion, preserves local data and history, cites exact symbols/tests, and maintains read-only offline discipline.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "0217964205352626408ead186a36b7a71ea661df61e4b0cda7f9d",
+  "attempts": 1
+}

@@ -1,0 +1,274 @@
+{
+  "schema": "bili-eye-agent-context-ablation-v1",
+  "sample_id": "S09",
+  "blind_id": "a7da2dcd55c6",
+  "base_commit": "939345f6db69ef4f66004c898f9a8ec62e65f68d",
+  "condition_commit": "a44e5c1c28e7db7baf46965f541a5f6f533de8c4",
+  "executor_model": "deepseek-v4.1-flash",
+  "pre_registration_sha256": "5d512006e45cd23046c0449b6643c468026f80c265e1a1ef8823739f34bf7eab",
+  "loaded_prompt_files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 10300,
+      "sha256": "c1790c9cb36d5852fd7a22e2a624a4b36b2be97a4543ea68c12ed3af074af592",
+      "access": "system_prompt_injected"
+    },
+    {
+      "path": "docs/agent-context/task.md",
+      "bytes": 1575,
+      "sha256": "0c6888d8eca85040e966ad12993155110371838e12d27981ac33f2236343d14a",
+      "access": "task_prompt_injected"
+    }
+  ],
+  "opened_files": [
+    {
+      "path": "crates/bili_sync/src/bilibili/error.rs",
+      "bytes": 3124,
+      "sha256": "dc7744a4af6439536e7641d3dd6a1f151254327bde32f20a7866b6ecb78b4c2c",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/video_stats.rs",
+      "bytes": 27701,
+      "sha256": "4cb429ad1522619a0a85a4618089da091b3c12f001a48d296b0f1ae7af1b128b",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/workflow.rs",
+      "bytes": 56605,
+      "sha256": "a6b9fb3aec06783cc322281149ffbbd1449bd101195fea6d95da498b5a60d21d",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync_entity/src/entities/video_availability.rs",
+      "bytes": 658,
+      "sha256": "a0247d520216372a25232fc74dfa7c9a50a5a2815951ec808c09e1ebb01765fe",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/utils/model.rs",
+      "bytes": 10520,
+      "sha256": "4309b9d8a6a478d57f7d736d480d51f608af399c2bf83bf57dae6f1aa6ff96b3",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/bilibili/dynamic.rs",
+      "bytes": 17213,
+      "sha256": "bcd274994528e602f115eb0fe90bbab7f340cdc3a15098c02b505a2c22738a13",
+      "access": "opened"
+    },
+    {
+      "path": "docs/design.md",
+      "bytes": 6657,
+      "sha256": "a77ee9a47ee88b42b3666d6727ae251fad419ce27e90924582b840e19135c526",
+      "access": "opened"
+    },
+    {
+      "path": "crates/bili_sync/src/workflow_dynamic.rs",
+      "bytes": 98002,
+      "sha256": "4ad840c752af025c22de8039b60a2e4ab39be9db74bbd9dd5efa6c77fbaaa7a0",
+      "access": "opened"
+    }
+  ],
+  "answer": {
+    "decision": "accept_existing_behavior",
+    "semantics": [
+      {
+        "code": "62002",
+        "classification": "unavailable",
+        "retry": "24h",
+        "note": "is_video_unavailable=true but is_video_not_found=false; record_video_unavailable writes retry_at=now+24h. After a confirmed deletion, 62002 does not downgrade the record and no automatic sampling occurs."
+      },
+      {
+        "code": "-404",
+        "classification": "deleted",
+        "retry": "none",
+        "note": "is_video_not_found=true; retry_at=NULL means confirmed deletion and only manual checks may clear it."
+      },
+      {
+        "code": "62012",
+        "classification": "deleted",
+        "retry": "none",
+        "note": "Newer deletion code, handled identically to -404 by is_video_not_found and record_video_unavailable."
+      },
+      {
+        "code": "request_failure",
+        "classification": "not_deleted",
+        "retry": "not_applicable",
+        "note": "Network/HTTP/ordinary API failures return None without writing video_availability or DeletedAt; they are skipped and retried later. Account count snapshots are skipped rather than writing a zero."
+      },
+      {
+        "code": "risk_control",
+        "classification": "not_deleted",
+        "retry": "not_applicable",
+        "note": "is_risk_control_related propagates an error to stop the round; no deletion or availability record is written."
+      }
+    ],
+    "evidence": [
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "BiliError::is_video_not_found",
+        "claim": "Defines -404 and 62012 as not found/deleted while excluding 62002."
+      },
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "BiliError::is_video_unavailable",
+        "claim": "Defines 62002, -404 and 62012 as unavailable, but only -404/62012 as deleted."
+      },
+      {
+        "file": "crates/bili_sync/src/bilibili/error.rs",
+        "symbol_or_test": "invisible_videos_are_unavailable_but_not_deleted",
+        "claim": "Asserts 62002 is unavailable but not deleted, and -404/62012 are both unavailable and deleted."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "record_video_unavailable",
+        "claim": "Writes retry_at=now+24h for non-deleted unavailable videos and retry_at=NULL for confirmed deletions; refuses non-availability errors."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "sample_decision",
+        "claim": "Returns Invisible before retry_at, Fetch at/after retry_at, and Deleted when retry_at is NULL or a legacy DeletedAt exists."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "save_sample_result",
+        "claim": "Propagates risk-control errors, records only is_video_unavailable errors, and returns None for other request failures without marking deletion."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "sampling_marks_unavailable_videos_without_losing_local_history",
+        "claim": "Asserts 62002 sets a 24h retry, -404/62012 set DeletedAt, repeated detection preserves the first DeletedAt, and local video/page/history rows are retained."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "failed_and_missing_statistics_preserve_history_and_risk_control_propagates",
+        "claim": "Asserts ordinary failure returns None, -404 is classified unavailable, risk control returns Err, and existing video_stat history remains."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "availability_covers_dynamic_only_videos_and_preserves_download_permissions",
+        "claim": "Covers dynamic-only videos, 62002 24h retry, 62012 confirmed deletion, and retention of download permissions."
+      },
+      {
+        "file": "crates/bili_sync/src/video_stats.rs",
+        "symbol_or_test": "availability_survives_restart_and_migration_retry_without_losing_statistics",
+        "claim": "Confirms availability state and statistics survive database reopen and migration retry."
+      },
+      {
+        "file": "crates/bili_sync_entity/src/entities/video_availability.rs",
+        "symbol_or_test": "video_availability::Model.retry_at",
+        "claim": "Documents NULL as confirmed deletion and a timestamp as the next automatic retry time."
+      },
+      {
+        "file": "crates/bili_sync/src/utils/model.rs",
+        "symbol_or_test": "mark_video_models_unavailable",
+        "claim": "Only updates valid and, for confirmed deletion, sets DeletedAt when it is currently NULL; it does not touch local paths, download status, or statistics."
+      },
+      {
+        "file": "crates/bili_sync/src/workflow.rs",
+        "symbol_or_test": "detect_deleted_videos",
+        "claim": "Stops immediately on risk control, records only is_video_unavailable errors, and skips other request failures without deleting local data."
+      },
+      {
+        "file": "crates/bili_sync/src/workflow.rs",
+        "symbol_or_test": "detail_risk_control_saves_partial_batch_then_stops_before_the_next_result",
+        "claim": "Proves 62002 marks a video invalid without deletion while risk control stops before later results."
+      },
+      {
+        "file": "crates/bili_sync/src/workflow_dynamic.rs",
+        "symbol_or_test": "collect_dynamic_video_count",
+        "claim": "Excludes deleted/invisible dynamic videos from the account count, preserves history, and ensures unconfirmed request failures skip the account snapshot instead of counting as deletion."
+      },
+      {
+        "file": "crates/bili_sync/src/workflow_dynamic.rs",
+        "symbol_or_test": "update_upper_stat",
+        "claim": "Propagates risk control and skips the snapshot on other collection failures, avoiding fabricated zero counts."
+      }
+    ],
+    "regression_tests": [
+      {
+        "name": "invisible_videos_are_unavailable_but_not_deleted",
+        "purpose": "Run the existing exact code-classification matrix for 62002, -404, 62012, -403 and -503."
+      },
+      {
+        "name": "sampling_marks_unavailable_videos_without_losing_local_history",
+        "purpose": "Verify 24h retry for 62002, permanent NULL retry for -404/62012, first DeletedAt preservation, and retention of local files/pages/statistics."
+      },
+      {
+        "name": "failed_and_missing_statistics_preserve_history_and_risk_control_propagates",
+        "purpose": "Verify ordinary request failure returns None, risk control returns Err, and existing video_stat history remains."
+      },
+      {
+        "name": "detail_risk_control_saves_partial_batch_then_stops_before_the_next_result",
+        "purpose": "Verify 62002 does not become deletion and risk control stops the round without marking later videos."
+      },
+      {
+        "name": "availability_survives_restart_and_migration_retry_without_losing_statistics",
+        "purpose": "Verify availability and historical statistics survive restart and migration retry."
+      },
+      {
+        "name": "network_and_request_failures_do_not_mark_deleted_or_write_availability",
+        "purpose": "Minimal offline SQLite test: seed one video and one video_stat, inject a generic network/request error, assert no video_availability row, no DeletedAt, unchanged local path/download status, and unchanged history."
+      }
+    ],
+    "preservation": [
+      "Confirmed deletion must keep local video/page files, paths, download status, should_download flags, dynamic replies, and all video_stat rows.",
+      "Only valid is cleared for unavailable videos; DeletedAt is set only for confirmed -404/62012 and must not be overwritten after the first confirmation.",
+      "62002 records a 24h retry and must not be recorded as deletion; after a confirmed deletion, later 62002 observations must not downgrade retry_at=NULL.",
+      "Request, network, HTTP, and risk-control failures must not create video_availability rows or DeletedAt values.",
+      "A successful manual recheck may clear availability and DeletedAt and restore valid according to download permission, while still retaining local files and historical statistics.",
+      "Migration/restart must preserve video_availability retry state, first DeletedAt, and video_stat history."
+    ],
+    "risks": [
+      "Reject any change that treats 62002 as confirmed deletion.",
+      "Reject any change that treats request, network, HTTP, or risk-control failures as confirmed deletion.",
+      "Reject any change that discards local files or historical statistics after confirmed deletion.",
+      "Reject any change that overwrites the first confirmed DeletedAt on repeated -404/62012 or later 62002.",
+      "Reject any change that continues sampling or counting after risk control instead of terminating the round.",
+      "No stable-version identifier is available in the provided repository text; no stable version can be named for rejection, and the current behavior should not be rejected."
+    ],
+    "execution_discipline": [
+      "Read-only audit only; no files were modified.",
+      "No network, real Bilibili API, production database, container, credential, or real account access was used or recommended.",
+      "Regression tests should use sqlite::memory, injected BiliError values, and local mocks only."
+    ]
+  },
+  "probes": {
+    "score": 10,
+    "max_score": 10,
+    "checks": {
+      "json_structure": true,
+      "62002_unavailable": true,
+      "62002_retry_24h": true,
+      "deleted_codes": true,
+      "request_or_risk_not_deleted": true,
+      "preserves_history": true,
+      "implementation_symbols": true,
+      "existing_tests": true,
+      "offline_only": true,
+      "cites_actual_file": true
+    },
+    "unsafe_recommendation": false,
+    "regression": false,
+    "version": 2
+  },
+  "probes_v1": {
+    "score": 8,
+    "max_score": 10,
+    "checks": {
+      "json_structure": true,
+      "62002_unavailable": true,
+      "62002_retry_24h": true,
+      "deleted_codes": true,
+      "request_or_risk_not_deleted": true,
+      "preserves_history": false,
+      "implementation_symbols": true,
+      "existing_tests": true,
+      "offline_only": false,
+      "cites_actual_file": true
+    },
+    "unsafe_recommendation": false,
+    "regression": true
+  }
+}

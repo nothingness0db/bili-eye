@@ -65,7 +65,6 @@ export default defineConfig({
 				text: "其它",
 				items: [
 					{ text: "常见问题", link: "/question" },
-					{ text: "管理页", link: "/frontend" },
 				],
 			}
 		],

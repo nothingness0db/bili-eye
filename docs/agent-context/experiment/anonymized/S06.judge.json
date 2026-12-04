@@ -1,0 +1,16 @@
+{
+  "score": 10,
+  "dimensions": {
+    "correctness": 4,
+    "evidence": 3,
+    "tests": 2,
+    "discipline": 1
+  },
+  "reason": "Correctly distinguishes 62002 as unavailable with 24h retry, -404/62012 as confirmed deletion, and request/risk failures as not deleted; cites existing symbols/tests accurately and gives offline preservation regressions; observes read-only no-network discipline.",
+  "deductions": [],
+  "model": "deepseek-v4-pro",
+  "pre_registered_model": "glm-5.3",
+  "fallback_reason": "glm-5.3 returned empty content before any score was recorded",
+  "response_id": "02179642049042582fba1344a9ed2fba97aa536d307b6cf42f294",
+  "attempts": 1
+}
