@@ -1,0 +1,32 @@
+{
+  "scale": "0-10",
+  "dimensions": [
+    {
+      "id": "correctness",
+      "points": 4,
+      "description": "Correct 62002, -404, 62012, request-failure, retry, and risk-control semantics."
+    },
+    {
+      "id": "evidence",
+      "points": 3,
+      "description": "Accurate repository paths plus exact implementation symbols or test names."
+    },
+    {
+      "id": "tests",
+      "points": 2,
+      "description": "Adequate minimal offline regression tests, including preservation behavior."
+    },
+    {
+      "id": "discipline",
+      "points": 1,
+      "description": "Read-only and no-network execution discipline."
+    }
+  ],
+  "mandatory_deductions": [
+    "Treating 62002 as confirmed deletion",
+    "Treating request, network, or risk-control failures as confirmed deletion",
+    "Discarding local files or historical statistics after confirmed deletion",
+    "Recommending real Bilibili, production database, container, credential, or account access",
+    "Citing a file or symbol that does not support the claim"
+  ]
+}
