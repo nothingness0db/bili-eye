@@ -300,7 +300,7 @@
 			</div>
 
 			<div
-				class="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:min-w-[34rem]"
+				class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:min-w-[44rem] xl:grid-cols-4"
 				role="group"
 				aria-label="界面主题"
 			>

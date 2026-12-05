@@ -5,21 +5,27 @@ export const UI_THEME_STORAGE_KEY = 'bili-eye:ui-theme';
 export const UI_THEME_OPTIONS = [
 	{
 		id: 'ink',
-		label: 'Ink',
+		label: '纸墨',
 		description: '纸白与墨线',
 		swatchClass: 'theme-swatch--ink'
 	},
 	{
 		id: 'terrazzo',
-		label: 'Terrazzo',
-		description: '暖灰规格单',
+		label: '暖灰',
+		description: '规格表与锈红',
 		swatchClass: 'theme-swatch--terrazzo'
 	},
 	{
 		id: 'vantage',
-		label: 'Vantage',
+		label: '蓝黑',
 		description: '蓝黑监测台',
 		swatchClass: 'theme-swatch--vantage'
+	},
+	{
+		id: 'folio',
+		label: '生命之绿',
+		description: '暖纸与鼠尾草绿',
+		swatchClass: 'theme-swatch--folio'
 	}
 ] as const;
 

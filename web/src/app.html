@@ -8,7 +8,12 @@
 		<script>
 			(function () {
 				const uiTheme = localStorage.getItem('bili-eye:ui-theme');
-				if (uiTheme === 'ink' || uiTheme === 'terrazzo' || uiTheme === 'vantage') {
+				if (
+					uiTheme === 'ink' ||
+					uiTheme === 'terrazzo' ||
+					uiTheme === 'vantage' ||
+					uiTheme === 'folio'
+				) {
 					document.documentElement.dataset.uiTheme = uiTheme;
 				}
 				function getThemePreference() {

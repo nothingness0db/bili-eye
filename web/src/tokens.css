@@ -312,6 +312,98 @@
 	--theme-filter-radius: var(--radius-card);
 }
 
+:root[data-ui-theme='folio'] {
+	color-scheme: light;
+	--color-paper: #faf8f2;
+	--color-paper-2: #f2f3ec;
+	--color-paper-3: #e8eee1;
+	--color-plate: #fffdf8;
+	--color-ink: #2c3e50;
+	--color-ink-2: #415568;
+	--color-muted: #6b7778;
+	--color-rule: #dde3d5;
+	--color-rule-2: #e8ece2;
+	--color-accent: #a5b891;
+	--color-accent-hi: #b3c39f;
+	--color-accent-ink: #243126;
+	--color-accent-soft: #e8eedc;
+	--color-accent-soft-ink: #384c35;
+	--color-focus: #698665;
+	--status-complete: var(--color-accent);
+	--status-complete-soft: var(--color-accent-soft);
+	--status-complete-ink: var(--color-accent-soft-ink);
+	--status-waiting: #8c7a59;
+	--status-waiting-soft: #f1eddf;
+	--status-waiting-ink: #594d36;
+	--status-failed: #8b5c57;
+	--status-failed-soft: #f3e9e6;
+	--status-failed-ink: #5e3d39;
+	--status-neutral: #69756c;
+	--status-neutral-soft: #eef0e8;
+	--status-neutral-ink: #3c4a3f;
+	--font-display: 'Epilogue Variable', 'Epilogue', sans-serif;
+	--font-body: 'Epilogue Variable', 'Epilogue', sans-serif;
+	--font-outlier: var(--font-body);
+	--radius-card: 8px;
+	--radius-control: 6px;
+	--radius-pill: 999px;
+	--shadow-card: none;
+	--shadow-float: 0 14px 36px #2c3e501a;
+	--tracking-display: -0.015em;
+	--display-weight: 600;
+	--color-primary-action: var(--color-accent);
+	--color-primary-action-ink: var(--color-accent-ink);
+	--theme-shell-offset: 0;
+	--theme-card-offset: 0;
+	--theme-filter-radius: var(--radius-card);
+}
+
+:root.dark[data-ui-theme='folio'] {
+	color-scheme: dark;
+	--color-paper: #2a3332;
+	--color-paper-2: #3c4856;
+	--color-paper-3: #46535c;
+	--color-plate: #323c3b;
+	--color-ink: #dde3d5;
+	--color-ink-2: #c7d1c6;
+	--color-muted: #9faba2;
+	--color-rule: #4a5753;
+	--color-rule-2: #3b4748;
+	--color-accent: #8da98d;
+	--color-accent-hi: #9dba9c;
+	--color-accent-ink: #1e2a26;
+	--color-accent-soft: #3b4c3e;
+	--color-accent-soft-ink: #d9e7d8;
+	--color-focus: #a5c0a1;
+	--status-complete: var(--color-accent);
+	--status-complete-soft: var(--color-accent-soft);
+	--status-complete-ink: var(--color-accent-soft-ink);
+	--status-waiting: #b9a477;
+	--status-waiting-soft: #493f31;
+	--status-waiting-ink: #e6d9bd;
+	--status-failed: #c38d86;
+	--status-failed-soft: #493735;
+	--status-failed-ink: #edd4d0;
+	--status-neutral: #96a39b;
+	--status-neutral-soft: #333f3e;
+	--status-neutral-ink: #c5cfc6;
+	--font-display: 'Epilogue Variable', 'Epilogue', sans-serif;
+	--font-body: 'Epilogue Variable', 'Epilogue', sans-serif;
+	--font-outlier: var(--font-body);
+	--radius-card: 8px;
+	--radius-control: 6px;
+	--radius-pill: 999px;
+	--shadow-card: none;
+	--shadow-float: 0 16px 40px #0b141333;
+	--tracking-display: -0.015em;
+	--display-weight: 600;
+	--color-primary-action: var(--color-accent);
+	--color-primary-action-ink: var(--color-accent-ink);
+	--theme-shell-offset: 0;
+	--theme-card-offset: 0;
+	--theme-filter-radius: var(--radius-card);
+}
+
 @media (max-width: 60rem) {
 	:root {
 		--gutter: 20px;
