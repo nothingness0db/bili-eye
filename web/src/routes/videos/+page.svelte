@@ -655,10 +655,22 @@
 
 <div class="video-workbench">
 	<header class="video-workbench__head">
-		<div>
-			<h1 class="video-workbench__title">视频台账</h1>
-			<p class="video-workbench__intro">从收藏、合集、投稿和稍后再看统一查看下载状态。</p>
-		</div>
+		{#if videoSources}
+			<dl class="video-workbench__summary">
+				<div class="video-summary__item">
+					<dt>当前结果</dt>
+					<dd>{videosData?.total_count ?? 0}</dd>
+				</div>
+				<div class="video-summary__item">
+					<dt>可见来源</dt>
+					<dd>{visibleSourceCount}</dd>
+				</div>
+				<div class="video-summary__item">
+					<dt>已隐藏 UP</dt>
+					<dd>{hiddenSourceCount}</dd>
+				</div>
+			</dl>
+		{/if}
 		<div class="video-workbench__aside">
 			<div class="video-view-switch" role="group" aria-label="视频显示模式">
 				{#each VIDEO_VIEW_MODES as mode (mode.id)}
@@ -682,22 +694,6 @@
 					</Button>
 				{/each}
 			</div>
-			{#if videoSources}
-				<dl class="video-workbench__summary">
-					<div class="video-summary__item">
-						<dt>当前结果</dt>
-						<dd>{videosData?.total_count ?? 0}</dd>
-					</div>
-					<div class="video-summary__item">
-						<dt>可见来源</dt>
-						<dd>{visibleSourceCount}</dd>
-					</div>
-					<div class="video-summary__item">
-						<dt>已隐藏 UP</dt>
-						<dd>{hiddenSourceCount}</dd>
-					</div>
-				</dl>
-			{/if}
 		</div>
 	</header>
 
