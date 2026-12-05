@@ -122,6 +122,38 @@
 	--theme-filter-radius: var(--radius-control);
 }
 
+:root.dark,
+:root.dark[data-ui-theme='ink'] {
+	color-scheme: dark;
+	--color-paper: oklch(14.5% 0.012 225);
+	--color-paper-2: oklch(18.5% 0.014 225);
+	--color-paper-3: oklch(23% 0.016 225);
+	--color-plate: oklch(17% 0.012 225);
+	--color-ink: oklch(94% 0.006 210);
+	--color-ink-2: oklch(82% 0.012 215);
+	--color-muted: oklch(66% 0.016 220);
+	--color-rule: oklch(35% 0.018 220);
+	--color-rule-2: oklch(27% 0.014 220);
+	--color-accent: oklch(78% 0.105 188);
+	--color-accent-hi: oklch(84% 0.1 188);
+	--color-accent-ink: oklch(17% 0.04 188);
+	--color-accent-soft: oklch(26% 0.04 188);
+	--color-accent-soft-ink: oklch(91% 0.06 188);
+	--color-focus: oklch(82% 0.14 188);
+	--status-waiting: oklch(72% 0.09 80);
+	--status-waiting-soft: oklch(25% 0.035 80);
+	--status-waiting-ink: oklch(90% 0.05 80);
+	--status-failed: oklch(72% 0.15 28);
+	--status-failed-soft: oklch(26% 0.04 28);
+	--status-failed-ink: oklch(91% 0.06 28);
+	--status-neutral: oklch(66% 0.016 220);
+	--status-neutral-soft: oklch(23% 0.01 220);
+	--status-neutral-ink: oklch(84% 0.012 220);
+	--shadow-float: 0 16px 42px oklch(5% 0.01 225 / 0.48);
+	--color-primary-action: var(--color-ink);
+	--color-primary-action-ink: var(--color-paper);
+}
+
 :root[data-ui-theme='terrazzo'] {
 	color-scheme: light;
 	--color-paper: oklch(95.5% 0.01 82);
@@ -168,7 +200,73 @@
 	--theme-filter-radius: 0;
 }
 
+:root.dark[data-ui-theme='terrazzo'] {
+	color-scheme: dark;
+	--color-paper: oklch(15.5% 0.008 64);
+	--color-paper-2: oklch(19% 0.01 64);
+	--color-paper-3: oklch(24% 0.012 64);
+	--color-plate: oklch(17% 0.008 64);
+	--color-ink: oklch(95% 0.008 80);
+	--color-ink-2: oklch(84% 0.01 78);
+	--color-muted: oklch(67% 0.012 72);
+	--color-rule: oklch(36% 0.014 70);
+	--color-rule-2: oklch(27% 0.012 70);
+	--color-accent: oklch(68% 0.14 40);
+	--color-accent-hi: oklch(74% 0.14 40);
+	--color-accent-ink: oklch(16% 0.035 40);
+	--color-accent-soft: oklch(26% 0.045 40);
+	--color-accent-soft-ink: oklch(91% 0.06 40);
+	--color-focus: oklch(72% 0.16 38);
+	--status-waiting: oklch(73% 0.1 78);
+	--status-waiting-soft: oklch(25% 0.035 78);
+	--status-waiting-ink: oklch(90% 0.05 78);
+	--status-failed: oklch(73% 0.15 28);
+	--status-failed-soft: oklch(26% 0.04 28);
+	--status-failed-ink: oklch(91% 0.06 28);
+	--status-neutral: oklch(64% 0.012 72);
+	--status-neutral-soft: oklch(23% 0.008 70);
+	--status-neutral-ink: oklch(84% 0.01 78);
+	--shadow-card: 6px 6px 0 var(--color-paper-3);
+	--shadow-float: 8px 8px 0 var(--color-ink);
+	--color-primary-action: var(--color-ink);
+	--color-primary-action-ink: var(--color-paper);
+}
+
 :root[data-ui-theme='vantage'] {
+	color-scheme: light;
+	--color-paper: oklch(96.5% 0.008 235);
+	--color-paper-2: oklch(92% 0.01 235);
+	--color-paper-3: oklch(87% 0.012 235);
+	--color-plate: oklch(98.5% 0.004 235);
+	--color-ink: oklch(19% 0.02 235);
+	--color-ink-2: oklch(31% 0.018 235);
+	--color-muted: oklch(48% 0.016 235);
+	--color-rule: oklch(69% 0.016 235);
+	--color-rule-2: oklch(81% 0.012 235);
+	--color-accent: oklch(56% 0.16 126);
+	--color-accent-hi: oklch(62% 0.17 126);
+	--color-accent-ink: oklch(99% 0.004 126);
+	--color-accent-soft: oklch(91% 0.045 126);
+	--color-accent-soft-ink: oklch(28% 0.07 126);
+	--color-focus: oklch(55% 0.17 126);
+	--status-waiting: oklch(64% 0.13 80);
+	--status-waiting-soft: oklch(92% 0.045 80);
+	--status-waiting-ink: oklch(33% 0.08 80);
+	--status-failed: oklch(55% 0.17 28);
+	--status-failed-soft: oklch(92% 0.04 28);
+	--status-failed-ink: oklch(33% 0.09 28);
+	--status-neutral: oklch(54% 0.016 235);
+	--status-neutral-soft: oklch(91% 0.008 235);
+	--status-neutral-ink: oklch(31% 0.018 235);
+	--shadow-float: 0 16px 42px oklch(30% 0.012 235 / 0.16);
+	--color-primary-action: var(--color-accent);
+	--color-primary-action-ink: var(--color-accent-ink);
+	--theme-shell-offset: 0;
+	--theme-card-offset: 0;
+	--theme-filter-radius: var(--radius-card);
+}
+
+:root.dark[data-ui-theme='vantage'] {
 	color-scheme: dark;
 	--color-paper: oklch(13.5% 0.014 235);
 	--color-paper-2: oklch(17% 0.016 235);

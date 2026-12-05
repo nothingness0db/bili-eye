@@ -15,8 +15,11 @@
 	import NotifierDialog from './NotifierDialog.svelte';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import InfoIcon from '@lucide/svelte/icons/info';
+	import MoonIcon from '@lucide/svelte/icons/moon';
 	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import QrCodeIcon from '@lucide/svelte/icons/qr-code';
+	import SunIcon from '@lucide/svelte/icons/sun';
+	import { mode, setMode } from 'mode-watcher';
 	import api from '$lib/api';
 	import { toast } from 'svelte-sonner';
 	import { setBreadcrumb } from '$lib/stores/breadcrumb';
@@ -290,7 +293,9 @@
 				</div>
 				<div class="space-y-1">
 					<Label class="text-base font-semibold">界面主题</Label>
-					<p class="text-muted-foreground text-sm">选择后立即生效，并保存在当前浏览器中</p>
+					<p class="text-muted-foreground text-sm">
+						主题与明暗模式可独立组合，并保存在当前浏览器中
+					</p>
 				</div>
 			</div>
 
@@ -319,6 +324,43 @@
 						{/if}
 					</Button>
 				{/each}
+			</div>
+		</div>
+
+		<div
+			class="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div>
+				<Label class="text-sm font-semibold">明暗模式</Label>
+				<p class="text-muted-foreground text-xs">每套主题都有独立的日间和夜间色板</p>
+			</div>
+			<div class="grid grid-cols-2 gap-2 sm:min-w-64" role="group" aria-label="明暗模式">
+				<Button
+					type="button"
+					variant={mode.current === 'light' ? 'default' : 'outline'}
+					class="h-10 justify-start"
+					aria-pressed={mode.current === 'light'}
+					onclick={() => setMode('light')}
+				>
+					<SunIcon class="size-4" aria-hidden="true" />
+					日间
+					{#if mode.current === 'light'}
+						<CheckIcon class="ml-auto size-4" aria-hidden="true" />
+					{/if}
+				</Button>
+				<Button
+					type="button"
+					variant={mode.current === 'dark' ? 'default' : 'outline'}
+					class="h-10 justify-start"
+					aria-pressed={mode.current === 'dark'}
+					onclick={() => setMode('dark')}
+				>
+					<MoonIcon class="size-4" aria-hidden="true" />
+					夜间
+					{#if mode.current === 'dark'}
+						<CheckIcon class="ml-auto size-4" aria-hidden="true" />
+					{/if}
+				</Button>
 			</div>
 		</div>
 	</div>
