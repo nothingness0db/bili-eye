@@ -90,7 +90,7 @@
 									<Command.Input
 										class="text-xs"
 										autofocus
-										placeholder="查找{filter.name.toLowerCase()}..."
+										placeholder="查找{filter.name.toLowerCase()}…"
 									/>
 									<Command.List>
 										<Command.Empty class="text-xs"

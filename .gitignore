@@ -3,6 +3,8 @@ auth_data
 *.sqlite*
 debug*
 node_modules
+.hallmark
+.demo-runtime
 docs/.vitepress/cache
 docs/.vitepress/dist
 /AGENTS.md

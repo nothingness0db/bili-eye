@@ -13,11 +13,14 @@
 	import QrLogin from '$lib/components/custom/qr-login.svelte';
 	import FilterOptionEditor from '$lib/components/filter-option-editor.svelte';
 	import NotifierDialog from './NotifierDialog.svelte';
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import InfoIcon from '@lucide/svelte/icons/info';
+	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import QrCodeIcon from '@lucide/svelte/icons/qr-code';
 	import api from '$lib/api';
 	import { toast } from 'svelte-sonner';
 	import { setBreadcrumb } from '$lib/stores/breadcrumb';
+	import { UI_THEME_OPTIONS, initializeUiTheme, setUiTheme, uiTheme } from '$lib/stores/ui-theme';
 	import type { Config, ApiError, Notifier, Credential, DanmakuUpdateMilestone } from '$lib/types';
 
 	let frontendToken = ''; // 前端认证token
@@ -230,6 +233,7 @@
 
 	onMount(() => {
 		setBreadcrumb([{ label: '设置' }]);
+		initializeUiTheme();
 		frontendToken = api.getAuthToken() || '';
 		loadConfig();
 	});
@@ -274,6 +278,48 @@
 					</Button>
 				</div>
 			{/if}
+		</div>
+	</div>
+
+	<!-- 界面主题 -->
+	<div class="bg-card rounded-lg border p-4">
+		<div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+			<div class="flex items-start gap-3">
+				<div class="bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg">
+					<PaletteIcon class="text-muted-foreground size-5" />
+				</div>
+				<div class="space-y-1">
+					<Label class="text-base font-semibold">界面主题</Label>
+					<p class="text-muted-foreground text-sm">选择后立即生效，并保存在当前浏览器中</p>
+				</div>
+			</div>
+
+			<div
+				class="grid grid-cols-1 gap-2 sm:grid-cols-3 lg:min-w-[34rem]"
+				role="group"
+				aria-label="界面主题"
+			>
+				{#each UI_THEME_OPTIONS as theme (theme.id)}
+					<Button
+						type="button"
+						variant={$uiTheme === theme.id ? 'default' : 'outline'}
+						class="h-auto min-w-0 justify-start px-3 py-3 text-left"
+						aria-pressed={$uiTheme === theme.id}
+						onclick={() => setUiTheme(theme.id)}
+					>
+						<span class={`theme-swatch ${theme.swatchClass}`} aria-hidden="true"></span>
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-sm font-semibold">{theme.label}</span>
+							<span class="block truncate text-xs text-current opacity-70">
+								{theme.description}
+							</span>
+						</span>
+						{#if $uiTheme === theme.id}
+							<CheckIcon class="size-4 shrink-0" aria-hidden="true" />
+						{/if}
+					</Button>
+				{/each}
+			</div>
 		</div>
 	</div>
 
