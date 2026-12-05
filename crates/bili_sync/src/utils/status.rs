@@ -372,4 +372,38 @@ mod tests {
         assert!(status.get_completed());
         assert_eq!(<[u32; 5]>::from(status), [4, 7, 7, 7, 7]);
     }
+
+    #[test]
+    fn every_five_subtask_state_has_consistent_run_completion_and_reset_flags() {
+        for packed in 0..(1 << (3 * 5)) {
+            let mut states = [0; 5];
+            for (offset, state) in states.iter_mut().enumerate() {
+                *state = (packed >> (offset * 3)) & 0b111;
+            }
+
+            let status = Status::<5, video::Column>::from(states);
+            let expected_run = states.map(|state| state < STATUS_MAX_RETRY);
+            let expected_completed = expected_run.iter().all(|should_run| !should_run);
+
+            assert_eq!(status.should_run(), expected_run, "states: {states:?}");
+            assert_eq!(status.get_completed(), expected_completed, "states: {states:?}");
+            assert_eq!(<[u32; 5]>::from(status), states, "states: {states:?}");
+
+            let mut reset = status;
+            let changed = reset.reset_failed();
+            let expected_reset = states.map(|state| {
+                if state == STATUS_NOT_STARTED || state == STATUS_OK {
+                    state
+                } else {
+                    STATUS_NOT_STARTED
+                }
+            });
+            let expected_reset_changed = states != expected_reset;
+            let expected_reset_completed = expected_reset.iter().all(|state| *state >= STATUS_MAX_RETRY);
+
+            assert_eq!(changed, expected_reset_changed, "states: {states:?}");
+            assert_eq!(<[u32; 5]>::from(reset), expected_reset, "states: {states:?}");
+            assert_eq!(reset.get_completed(), expected_reset_completed, "states: {states:?}");
+        }
+    }
 }

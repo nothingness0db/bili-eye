@@ -81,4 +81,57 @@ mod tests {
             assert_eq!(error.is_video_not_found(), deleted, "code {code}");
         }
     }
+
+    #[test]
+    fn unknown_and_non_json_errors_never_become_video_availability_failures() {
+        for code in [
+            i64::MIN,
+            -10_000,
+            -504,
+            -503,
+            -500,
+            -403,
+            -1,
+            0,
+            1,
+            404,
+            62_001,
+            62_003,
+            62_011,
+            62_013,
+            i64::MAX,
+        ] {
+            let error = BiliError::ErrorResponse {
+                code,
+                message: None,
+                response: "{}".into(),
+            };
+            assert!(!error.is_video_unavailable(), "code {code}");
+            assert!(!error.is_video_not_found(), "code {code}");
+        }
+
+        for (error, risk_control) in [
+            (BiliError::InvalidResponse("{}".into()), false),
+            (BiliError::RiskControlOccurred("blocked".into()), true),
+            (BiliError::InvalidStatusCode(403, "Forbidden"), true),
+            (BiliError::VideoStreamsEmpty, true),
+        ] {
+            assert_eq!(error.is_risk_control_related(), risk_control, "{error:?}");
+            assert!(!error.is_video_unavailable(), "{error:?}");
+            assert!(!error.is_video_not_found(), "{error:?}");
+        }
+
+        let common = BiliError::ErrorResponse {
+            code: -503,
+            message: Some("服务暂不可用".into()),
+            response: "{}".into(),
+        };
+        let same_code_with_unknown_message = BiliError::ErrorResponse {
+            code: -503,
+            message: Some("other failure".into()),
+            response: "{}".into(),
+        };
+        assert!(common.is_common_error());
+        assert!(!same_code_with_unknown_message.is_common_error());
+    }
 }
