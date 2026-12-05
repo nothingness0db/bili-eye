@@ -15,7 +15,7 @@ pub struct Model {
     pub fan_count: i64,
     pub follow_count: i64,
     pub video_count: i64,
-    /// 动态中的视频数量（已同步的 DYNAMIC_TYPE_AV 动态数）
+    /// 仅动态、当前可见的视频数量（AV 动态中不属于当前投稿列表的部分）
     pub dynamic_video_count: i64,
     /// 总视频数（视频投稿 + 仅动态视频）
     pub total_video_count: i64,

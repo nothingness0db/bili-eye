@@ -4,6 +4,8 @@
 >
 > 审计基线：`7b8a3b4`（`eta/task-124`，2026-12-05）。
 >
+> 维护修订：已对齐 `dynamic_video_count` 注释与现有计数实现；不改变运行行为。
+>
 > 约束：所有后续验证使用合成数据库、JSON 夹具、本地假 HTTP 服务和本地文件系统；禁止连接真实账号、生产数据库或 B 站线上接口。
 
 ## 1. 结论先行
@@ -42,10 +44,20 @@
 
 ### 2.2 本任务不做
 
-- 不修改业务代码、数据库迁移或前端组件。
+- 不修改业务行为、数据库迁移或前端组件。
 - 不运行真实 B 站请求、不读取生产数据库、不 SSH、不部署、不 push。
 - 不删除历史迁移，不改变全局请求限流和风控终止语义。
 - 不在 #122 的隐藏 submission 文件上叠加改动，不参与 #123 的部署与回滚。
+
+### 2.3 维护负担硬约束
+
+任何后续安全改动必须同时满足以下条件，否则不做：
+
+1. 新增测试框架、抽象或 feature flag 必须对应明确的 Ixx/Hxx 门禁，并在同一阶段删除被替代的旧路径；禁止长期保留双实现、双模型或只用一次的脚手架。
+2. 同一问题只保留一种主验证工具；例如 Stateright 已足够时不并行引入 TLA+，默认路径已有测试时不复制第二套无额外 oracle 的回归。
+3. P3/P4 每个阶段必须净减少生产代码和重复测试，直接依赖数不得增加；增加依赖必须由更大的净删除和实测收益兑换。
+4. feature flag 最多跨两个阶段，替代实现通过门禁后必须删除 flag 和旧路径；不得留下永久兼容开关。
+5. 计划文档保持单一来源，不复制到 README、导航或多份镜像；除非用户明确要求公开入口。
 
 ## 3. 当前规模与代码减半口径
 
@@ -273,7 +285,7 @@ P1 建立记录/回放层：
 |---|---|---|---|
 | I01 状态位一致性 | 每个子状态在 0..7；`completed=true` 当且仅当所有子状态都不可继续运行（>=4）；成功为 7，失败最多到 4 | `utils/status.rs` 与现有单测 | Kani 穷举 `Status<5>` 的全部 8^5 子状态；proptest 随机 update/reset/force_reset；断言父视频聚合不早于子页 |
 | I02 删除/失效状态机 | 62002 写 24h retry 且不写 deleted_at；-404/62012 写 deleted_at 且 retry_at=NULL；已有确认删除不会被 62002 降级；风控和普通网络错误不改状态 | `bilibili/error.rs`、`video_stats.rs`、现有 availability 测试 | 纯分类 Kani；SQLite 状态机 property；模型 BFS 检查 idempotence、首次 deleted_at 保留、恢复清除、数据保留 |
-| I03 计数口径 | `video_count = profile.video_count + DRAW 数`；`total_video_count = profile.video_count + 仅动态且当前可见视频数`；未确认失败时不写伪造快照 | `workflow_dynamic.rs` 的 `update_upper_stat`、`collect_dynamic_video_count` | 在夹具中定义互斥集合：submission、dynamic-only、deleted、invisible、unknown；property 检查 count 等式；unknown 非空则整个快照不插入。修正实体注释与代码口径漂移 |
+| I03 计数口径 | `video_count = profile.video_count + DRAW 数`；`total_video_count = profile.video_count + 仅动态且当前可见视频数`；未确认失败时不写伪造快照 | `workflow_dynamic.rs` 的 `update_upper_stat`、`collect_dynamic_video_count`；实体注释已与代码口径对齐 | 在夹具中定义互斥集合：submission、dynamic-only、deleted、invisible、unknown；property 检查 count 等式；unknown 非空则整个快照不插入 |
 | I04 评论游标与完成 | 同一页只使用一种游标协议；`is_end=true` 优先；重复游标不得宣称完成；只有完整扫描结束才失效旧评论；评论与 checkpoint 同事务 | `bilibili/reply.rs`、`checkpoint_reply_page`、reply 测试 | 对主游标、offset、完整列表、楼中楼分别建有限状态机；Stateright BFS 检查终止、无重复、无漏页、不提前失效；proptest 生成重复/乱序页 |
 | I05 列表分页完整性 | 首页空合法；非首页空且未满足 count 是错误；重复 offset/page 必须中止；合集按全量拉取去重 | `submission.rs`、`collection.rs`、`dynamic.rs` 和对应测试 | 随机页序列 property；断言输出集合、终止证据和重复页检测；禁止“空页=删除”蕴含 |
 | I06 锁与优先级 | 同一动态源同一时刻最多一个同步；共享评论区固定单执行者；视频任务持有全局写优先权，后台请求只在获得读许可时发；手动操作排队、周期操作可跳过 | `workflow_dynamic.rs`、`utils/task_priority.rs`、`task/video_downloader.rs` | Stateright/TLA+ 模型：source lock、reply lock、video RwLock、task mutex；检查互斥、无死锁、无饥饿、视频等待最多一个评论页 |
