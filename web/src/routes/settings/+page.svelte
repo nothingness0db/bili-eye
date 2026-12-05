@@ -13,11 +13,17 @@
 	import QrLogin from '$lib/components/custom/qr-login.svelte';
 	import FilterOptionEditor from '$lib/components/filter-option-editor.svelte';
 	import NotifierDialog from './NotifierDialog.svelte';
+	import CheckIcon from '@lucide/svelte/icons/check';
 	import InfoIcon from '@lucide/svelte/icons/info';
+	import MoonIcon from '@lucide/svelte/icons/moon';
+	import PaletteIcon from '@lucide/svelte/icons/palette';
 	import QrCodeIcon from '@lucide/svelte/icons/qr-code';
+	import SunIcon from '@lucide/svelte/icons/sun';
+	import { mode, setMode } from 'mode-watcher';
 	import api from '$lib/api';
 	import { toast } from 'svelte-sonner';
 	import { setBreadcrumb } from '$lib/stores/breadcrumb';
+	import { UI_THEME_OPTIONS, initializeUiTheme, setUiTheme, uiTheme } from '$lib/stores/ui-theme';
 	import type { Config, ApiError, Notifier, Credential, DanmakuUpdateMilestone } from '$lib/types';
 
 	let frontendToken = ''; // 前端认证token
@@ -230,6 +236,7 @@
 
 	onMount(() => {
 		setBreadcrumb([{ label: '设置' }]);
+		initializeUiTheme();
 		frontendToken = api.getAuthToken() || '';
 		loadConfig();
 	});
@@ -274,6 +281,82 @@
 					</Button>
 				</div>
 			{/if}
+		</div>
+	</div>
+
+	<!-- 界面主题 -->
+	<div class="bg-card rounded-lg border p-4">
+		<div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+			<div class="flex items-start gap-3">
+				<div class="bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg">
+					<PaletteIcon class="text-muted-foreground size-5" />
+				</div>
+				<div class="space-y-1">
+					<Label class="text-base font-semibold">界面主题</Label>
+					<p class="text-muted-foreground text-sm">
+						主题与明暗模式可独立组合，并保存在当前浏览器中
+					</p>
+				</div>
+			</div>
+
+			<div
+				class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:min-w-[44rem] xl:grid-cols-4"
+				role="group"
+				aria-label="界面主题"
+			>
+				{#each UI_THEME_OPTIONS as theme (theme.id)}
+					<Button
+						type="button"
+						variant={$uiTheme === theme.id ? 'default' : 'outline'}
+						class="h-11 min-w-0 justify-start px-3 py-0 text-left"
+						aria-pressed={$uiTheme === theme.id}
+						onclick={() => setUiTheme(theme.id)}
+					>
+						<span class={`theme-swatch ${theme.swatchClass}`} aria-hidden="true"></span>
+						<span class="min-w-0 flex-1 truncate text-sm font-semibold">{theme.label}</span>
+						{#if $uiTheme === theme.id}
+							<CheckIcon class="size-4 shrink-0" aria-hidden="true" />
+						{/if}
+					</Button>
+				{/each}
+			</div>
+		</div>
+
+		<div
+			class="mt-4 flex flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between"
+		>
+			<div>
+				<Label class="text-sm font-semibold">明暗模式</Label>
+				<p class="text-muted-foreground text-xs">每套主题都有独立的日间和夜间色板</p>
+			</div>
+			<div class="grid grid-cols-2 gap-2 sm:min-w-64" role="group" aria-label="明暗模式">
+				<Button
+					type="button"
+					variant={mode.current === 'light' ? 'default' : 'outline'}
+					class="h-10 justify-start"
+					aria-pressed={mode.current === 'light'}
+					onclick={() => setMode('light')}
+				>
+					<SunIcon class="size-4" aria-hidden="true" />
+					日间
+					{#if mode.current === 'light'}
+						<CheckIcon class="ml-auto size-4" aria-hidden="true" />
+					{/if}
+				</Button>
+				<Button
+					type="button"
+					variant={mode.current === 'dark' ? 'default' : 'outline'}
+					class="h-10 justify-start"
+					aria-pressed={mode.current === 'dark'}
+					onclick={() => setMode('dark')}
+				>
+					<MoonIcon class="size-4" aria-hidden="true" />
+					夜间
+					{#if mode.current === 'dark'}
+						<CheckIcon class="ml-auto size-4" aria-hidden="true" />
+					{/if}
+				</Button>
+			</div>
 		</div>
 	</div>
 

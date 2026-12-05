@@ -6,21 +6,26 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import SquarePenIcon from '@lucide/svelte/icons/square-pen';
 	import SearchCheckIcon from '@lucide/svelte/icons/search-check';
+	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
+	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import Rows3Icon from '@lucide/svelte/icons/rows-3';
 	import api from '$lib/api';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
-import type {
-	VideosResponse,
-	VideoSourcesResponse,
-	ApiError,
-	VideoSource,
-	UpdateFilteredVideoStatusRequest,
-	VideoInfo,
-	AutoDeleteScanPolicy,
-	Config
-} from '$lib/types';
-import { Switch } from '$lib/components/ui/switch/index.js';
-import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
+	import type {
+		VideosResponse,
+		VideoSourcesResponse,
+		ApiError,
+		VideoSource,
+		UpdateFilteredVideoStatusRequest,
+		VideoInfo,
+		AutoDeleteScanPolicy,
+		Config
+	} from '$lib/types';
+	import { Switch } from '$lib/components/ui/switch/index.js';
+	import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -49,6 +54,12 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	import ValidationFilter from '$lib/components/validation-filter.svelte';
 	import CreatedTimeFilter from '$lib/components/created-time-filter.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
+	import {
+		VIDEO_VIEW_MODES,
+		initializeVideoViewMode,
+		setVideoViewMode,
+		videoViewMode
+	} from '$lib/stores/video-view-mode';
 
 	const pageSize = 20;
 
@@ -71,11 +82,25 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let scanDeletedDialogOpen = false;
 	let scanningDeleted = false;
 	let selectedSubmissionIds: number[] = [];
-	$: submissionSources = videoSources?.submission ?? [];
+	let hidingSubmission = false;
+	$: submissionSources = [
+		...(videoSources?.submission ?? []),
+		...(videoSources?.hidden_submission ?? [])
+	];
 	$: allSubmissionsSelected =
 		submissionSources.length > 0 &&
 		submissionSources.every((source) => selectedSubmissionIds.includes(source.id));
 	$: someSubmissionsSelected = selectedSubmissionIds.length > 0 && !allSubmissionsSelected;
+	$: visibleSourceCount = videoSources
+		? Object.values(VIDEO_SOURCES).reduce(
+				(total, source) =>
+					total +
+					((videoSources?.[source.type as keyof VideoSourcesResponse] as VideoSource[] | undefined)
+						?.length ?? 0),
+				0
+			)
+		: 0;
+	$: hiddenSourceCount = videoSources?.hidden_submission.length ?? 0;
 
 	function selectAllSubmissions(checked: boolean) {
 		selectedSubmissionIds = checked ? submissionSources.map((source) => source.id) : [];
@@ -125,7 +150,8 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let autoScanIds: number[] = [];
 	let autoScanIntervalHours = 24;
 	$: autoScanAllSelected =
-		submissionSources.length > 0 && submissionSources.every((source) => autoScanIds.includes(source.id));
+		submissionSources.length > 0 &&
+		submissionSources.every((source) => autoScanIds.includes(source.id));
 	$: autoScanSomeSelected = autoScanIds.length > 0 && !autoScanAllSelected;
 
 	function formatScanInterval(hours: number) {
@@ -205,7 +231,14 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let videoSourcesError: string | null = null;
 	let loadingVideoSources = false;
 	let filters: Record<string, Filter> | null = null;
+	let hiddenSourceValues: Record<string, string> = {};
 	let sourceMap: SvelteMap<string, { type: string; name: string }> = new SvelteMap();
+	$: selectedSubmissionSource =
+		$appStateStore.videoSource?.type === 'submission'
+			? (videoSources?.submission.find(
+					(source) => source.id === Number($appStateStore.videoSource?.id)
+				) ?? null)
+			: null;
 
 	function getApiParams(searchParams: URLSearchParams) {
 		let videoSource = null;
@@ -324,6 +357,54 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 			createdFrom,
 			createdTo
 		);
+	}
+
+	async function hideSelectedSubmission() {
+		if (!selectedSubmissionSource || hidingSubmission) return;
+		const source = selectedSubmissionSource;
+		hidingSubmission = true;
+		try {
+			await api.setSubmissionHidden(source.id, { hidden: true });
+			await loadVideoSources();
+			setAll(
+				$appStateStore.query,
+				0,
+				null,
+				$appStateStore.statusFilter,
+				$appStateStore.validationFilter,
+				$appStateStore.createdFrom,
+				$appStateStore.createdTo
+			);
+			toast.success('已永久隐藏', {
+				description: `用户投稿「${source.name}」已从视频页来源和视频列表中隐藏`
+			});
+			goto(`/${ToQuery($appStateStore)}`);
+		} catch (error) {
+			console.error('隐藏投稿失败：', error);
+			toast.error('隐藏失败', {
+				description: (error as ApiError).message
+			});
+		} finally {
+			hidingSubmission = false;
+		}
+	}
+
+	async function restoreSubmission(type: string, id: string) {
+		if (type !== 'submission') return;
+		const sourceId = Number(id);
+		const source = videoSources?.hidden_submission.find((item) => item.id === sourceId);
+		try {
+			await api.setSubmissionHidden(sourceId, { hidden: false });
+			await loadVideoSources();
+			toast.success('已恢复', {
+				description: source ? `用户投稿「${source.name}」已恢复显示` : '用户投稿已恢复显示'
+			});
+		} catch (error) {
+			console.error('恢复投稿失败：', error);
+			toast.error('恢复失败', {
+				description: (error as ApiError).message
+			});
+		}
 	}
 
 	async function handlePageChange(pageNum: number) {
@@ -507,18 +588,23 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 
 	$: if (videoSources) {
 		filters = Object.fromEntries(
-			Object.values(VIDEO_SOURCES).map((source) => [
-				source.type,
-				{
-					name: source.title,
-					icon: source.icon,
-					values: Object.fromEntries(
-						(videoSources![source.type as keyof VideoSourcesResponse] as VideoSource[]).map(
-							(item) => [item.id, item.name]
-						)
-					)
-				}
-			])
+			Object.values(VIDEO_SOURCES).map((source) => {
+				const sourceList =
+					source.type === 'submission'
+						? videoSources!.submission
+						: (videoSources![source.type as keyof VideoSourcesResponse] as VideoSource[]);
+				return [
+					source.type,
+					{
+						name: source.title,
+						icon: source.icon,
+						values: Object.fromEntries(sourceList.map((item) => [item.id, item.name]))
+					}
+				];
+			})
+		);
+		hiddenSourceValues = Object.fromEntries(
+			videoSources.hidden_submission.map((item) => [item.id, item.name])
 		);
 		sourceMap.clear();
 		for (const source of Object.values(VIDEO_SOURCES)) {
@@ -530,8 +616,15 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				});
 			}
 		}
+		for (const item of videoSources.hidden_submission) {
+			sourceMap.set(`submission:${item.id}`, {
+				type: 'submission',
+				name: item.name
+			});
+		}
 	} else {
 		filters = null;
+		hiddenSourceValues = {};
 		sourceMap.clear();
 	}
 
@@ -541,6 +634,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				label: '视频'
 			}
 		]);
+		initializeVideoViewMode();
 		mounted = true;
 		void loadVideoSources();
 		void loadAutoScanConfig();
@@ -559,207 +653,296 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	<title>视频 - Bili Eye</title>
 </svelte:head>
 
-{#if videoSourcesError}
-	<div role="alert" class="mb-4 flex items-center gap-3 rounded-md border p-3 text-sm">
-		<p class="text-destructive">来源信息加载失败：{videoSourcesError}</p>
-		<Button size="sm" variant="outline" onclick={loadVideoSources} disabled={loadingVideoSources}>
-			重试
-		</Button>
-	</div>
-{/if}
-
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-	<SearchBar
-		placeholder="搜索视频标题或 BV 号.."
-		value={$appStateStore.query}
-		onSearch={(value) => {
-			setQuery(value);
-			resetCurrentPage();
-			goto(`/${ToQuery($appStateStore)}`);
-		}}
-	></SearchBar>
-	<div class="flex flex-wrap items-center gap-3">
-		<div class="flex items-center gap-1">
-			<span class="text-muted-foreground text-xs">创建时间:</span>
-			<CreatedTimeFilter
-				createdFrom={$appStateStore.createdFrom}
-				createdTo={$appStateStore.createdTo}
-				onChange={(createdFrom, createdTo) => {
-					setCreatedTimeFilter(createdFrom, createdTo);
-					resetCurrentPage();
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-			/>
-		</div>
-		<div class="flex items-center gap-1">
-			<span class="text-muted-foreground text-xs">有效性:</span>
-			<ValidationFilter
-				value={$appStateStore.validationFilter}
-				onSelect={(value) => {
-					setValidationFilter(value);
-					resetCurrentPage();
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-				onRemove={() => {
-					setValidationFilter(null);
-					resetCurrentPage();
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-			/>
-		</div>
-		<!-- 状态筛选 -->
-		<div class="flex items-center gap-1">
-			<span class="text-muted-foreground text-xs">状态:</span>
-			<StatusFilter
-				value={$appStateStore.statusFilter}
-				onSelect={(value) => {
-					setStatusFilter(value);
-					resetCurrentPage();
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-				onRemove={() => {
-					setStatusFilter(null);
-					resetCurrentPage();
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-			/>
-		</div>
-		<!-- 视频源筛选 -->
-		<div class="flex items-center gap-1">
-			<span class="text-muted-foreground text-xs">来源:</span>
-			<DropdownFilter
-				{filters}
-				selectedLabel={$appStateStore.videoSource}
-				onSelect={(type, id) => {
-					setAll(
-						'',
-						0,
-						{ type, id },
-						$appStateStore.statusFilter,
-						$appStateStore.validationFilter,
-						$appStateStore.createdFrom,
-						$appStateStore.createdTo
-					);
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-				onRemove={() => {
-					setAll(
-						'',
-						0,
-						null,
-						$appStateStore.statusFilter,
-						$appStateStore.validationFilter,
-						$appStateStore.createdFrom,
-						$appStateStore.createdTo
-					);
-					goto(`/${ToQuery($appStateStore)}`);
-				}}
-			/>
-		</div>
-	</div>
-</div>
-
-{#if videosData}
-	<div class="mb-6 flex flex-wrap items-center justify-between gap-3">
-		<div class="flex items-center gap-6">
-			<div class=" text-sm font-medium">
-				共 {videosData.total_count} 个视频
-			</div>
-			<div class=" text-sm font-medium">
-				{totalPages > 0
-					? `当前第 ${$appStateStore.currentPage + 1} / ${totalPages} 页`
-					: '暂无视频'}
+<div class="video-workbench">
+	<header class="video-workbench__head">
+		{#if videoSources}
+			<dl class="video-workbench__summary">
+				<div class="video-summary__item">
+					<dt>当前结果</dt>
+					<dd>{videosData?.total_count ?? 0}</dd>
+				</div>
+				<div class="video-summary__item">
+					<dt>可见来源</dt>
+					<dd>{visibleSourceCount}</dd>
+				</div>
+				<div class="video-summary__item">
+					<dt>已隐藏 UP</dt>
+					<dd>{hiddenSourceCount}</dd>
+				</div>
+			</dl>
+		{/if}
+		<div class="video-workbench__aside">
+			<div class="video-view-switch" role="group" aria-label="视频显示模式">
+				{#each VIDEO_VIEW_MODES as mode (mode.id)}
+					<Button
+						size="sm"
+						variant={$videoViewMode === mode.id ? 'default' : 'outline'}
+						class={`video-view-switch__button ${$videoViewMode === mode.id ? 'is-active' : ''}`}
+						aria-pressed={$videoViewMode === mode.id}
+						aria-label={`${mode.label}视图`}
+						title={`${mode.label}视图`}
+						onclick={() => setVideoViewMode(mode.id)}
+					>
+						{#if mode.id === 'ledger'}
+							<Rows3Icon class="size-4" aria-hidden="true" />
+						{:else if mode.id === 'cards'}
+							<LayoutGridIcon class="size-4" aria-hidden="true" />
+						{:else}
+							<ImageIcon class="size-4" aria-hidden="true" />
+						{/if}
+						<span class="video-view-switch__label">{mode.label}</span>
+					</Button>
+				{/each}
 			</div>
 		</div>
-		<div class="flex items-center gap-2">
-			<Button
-				size="sm"
-				variant="outline"
-				class="hover:bg-accent hover:text-accent-foreground h-8 cursor-pointer text-xs font-medium"
-				onclick={() => (updateAllDialogOpen = true)}
-				disabled={updatingAll || loading}
-			>
-				<SquarePenIcon class="mr-1.5 h-3 w-3" />
-				{hasFilters ? '编辑筛选' : '编辑全部'}
-			</Button>
-			<Button
-				size="sm"
-				variant="outline"
-				class="hover:bg-accent hover:text-accent-foreground h-8 cursor-pointer text-xs font-medium"
-				onclick={() => (resetAllDialogOpen = true)}
-				disabled={resettingAll || loading}
-			>
-				<RotateCcwIcon class="mr-1.5 h-3 w-3 {resettingAll ? 'animate-spin' : ''}" />
-				{hasFilters ? '重置筛选' : '重置全部'}
-			</Button>
-			<Button
-				size="sm"
-				variant="outline"
-				class="hover:bg-accent hover:text-accent-foreground h-8 cursor-pointer text-xs font-medium"
-				onclick={openAutoScanDialog}
-			>
-				<AlarmClockCheckIcon
-					class="mr-1.5 h-3 w-3 {autoScanConfig?.enabled ? 'text-primary' : ''}"
+	</header>
+
+	{#if videoSourcesError}
+		<div role="alert" class="video-state-panel">
+			<div class="video-state-panel__body">
+				<h2>来源信息加载失败</h2>
+				<p>{videoSourcesError}</p>
+				<Button
+					size="sm"
+					variant="outline"
+					onclick={loadVideoSources}
+					disabled={loadingVideoSources}
+				>
+					重试
+				</Button>
+			</div>
+		</div>
+	{/if}
+
+	<div class="video-command-bar">
+		<div class="video-command-bar__fields">
+			<div class="video-filter-field">
+				<span>搜索视频</span>
+				<div class="video-search">
+					<SearchBar
+						placeholder="搜索视频标题或 BV 号…"
+						value={$appStateStore.query}
+						onSearch={(value) => {
+							setQuery(value);
+							resetCurrentPage();
+							goto(`/${ToQuery($appStateStore)}`);
+						}}
+					></SearchBar>
+				</div>
+			</div>
+			<div class="video-filter-field">
+				<span class="text-muted-foreground text-xs">创建时间:</span>
+				<CreatedTimeFilter
+					createdFrom={$appStateStore.createdFrom}
+					createdTo={$appStateStore.createdTo}
+					onChange={(createdFrom, createdTo) => {
+						setCreatedTimeFilter(createdFrom, createdTo);
+						resetCurrentPage();
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
 				/>
-				{autoScanConfig?.enabled
-					? `自动检查（${formatScanInterval(autoScanConfig.interval_hours)}）`
-					: '自动检查'}
-			</Button>
-			<Button
-				size="sm"
-				variant="outline"
-				class="hover:bg-accent hover:text-accent-foreground h-8 cursor-pointer text-xs font-medium"
-				onclick={handleScanDeleted}
-				disabled={scanningDeleted || !videoSources?.submission.length}
-			>
-				<SearchCheckIcon class="mr-1.5 h-3 w-3" />
-				检查删除/失效
-			</Button>
+			</div>
+			<div class="video-filter-field">
+				<span class="text-muted-foreground text-xs">有效性:</span>
+				<ValidationFilter
+					value={$appStateStore.validationFilter}
+					onSelect={(value) => {
+						setValidationFilter(value);
+						resetCurrentPage();
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+					onRemove={() => {
+						setValidationFilter(null);
+						resetCurrentPage();
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+				/>
+			</div>
+			<!-- 状态筛选 -->
+			<div class="video-filter-field">
+				<span class="text-muted-foreground text-xs">状态:</span>
+				<StatusFilter
+					value={$appStateStore.statusFilter}
+					onSelect={(value) => {
+						setStatusFilter(value);
+						resetCurrentPage();
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+					onRemove={() => {
+						setStatusFilter(null);
+						resetCurrentPage();
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+				/>
+			</div>
+			<!-- 视频源筛选 -->
+			<div class="video-filter-field">
+				<span class="text-muted-foreground text-xs">来源:</span>
+				<DropdownFilter
+					{filters}
+					hiddenValues={hiddenSourceValues}
+					selectedLabel={$appStateStore.videoSource}
+					onSelect={(type, id) => {
+						setAll(
+							'',
+							0,
+							{ type, id },
+							$appStateStore.statusFilter,
+							$appStateStore.validationFilter,
+							$appStateStore.createdFrom,
+							$appStateStore.createdTo
+						);
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+					onRemove={() => {
+						setAll(
+							'',
+							0,
+							null,
+							$appStateStore.statusFilter,
+							$appStateStore.validationFilter,
+							$appStateStore.createdFrom,
+							$appStateStore.createdTo
+						);
+						goto(`/${ToQuery($appStateStore)}`);
+					}}
+					onRestore={restoreSubmission}
+				/>
+				{#if selectedSubmissionSource}
+					<Button
+						size="sm"
+						variant="outline"
+						class="hover:bg-destructive/10 hover:text-destructive h-7 cursor-pointer text-xs"
+						onclick={hideSelectedSubmission}
+						disabled={hidingSubmission}
+					>
+						<EyeOffIcon class="mr-1 size-3" />
+						{hidingSubmission ? '隐藏中…' : '永久隐藏'}
+					</Button>
+				{/if}
+			</div>
 		</div>
 	</div>
-{/if}
 
-{#if loading}
-	<div class="flex items-center justify-center py-16">
-		<div class="text-muted-foreground/70 text-sm">加载中...</div>
-	</div>
-{:else if videosError}
-	<div role="alert" class="space-y-3 py-16 text-center">
-		<p class="text-destructive text-sm">加载视频失败：{videosError}</p>
-		<Button size="sm" variant="outline" onclick={reloadVideos}>重新加载</Button>
-	</div>
-{:else if videosData?.videos.length}
-	<div
-		class="mb-8 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-	>
-		{#each videosData.videos as video (video.id)}
-			<VideoCard
-				{video}
-				source={getVideoSource(video)}
-				onReset={async (forceReset: boolean) => {
-					await handleResetVideo(video.id, forceReset);
-				}}
-				onClearAndReset={async () => {
-					await handleClearAndResetVideo(video.id);
-				}}
+	{#if videosData}
+		<div class="video-command-bar__actions">
+			<div class="video-command-bar__result">
+				<div class=" text-sm font-medium">
+					{totalPages > 0
+						? `当前第 ${$appStateStore.currentPage + 1} / ${totalPages} 页`
+						: '暂无视频'}
+				</div>
+			</div>
+			<details class="video-bulk-disclosure">
+				<summary>批量操作</summary>
+				<div class="video-command-bar__buttons">
+					<Button
+						size="sm"
+						variant="outline"
+						class="hover:border-foreground hover:text-foreground"
+						onclick={() => (updateAllDialogOpen = true)}
+						disabled={updatingAll || loading}
+					>
+						<SquarePenIcon class="mr-1.5 h-3 w-3" />
+						{hasFilters ? '编辑筛选' : '编辑全部'}
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						class="hover:border-foreground hover:text-foreground"
+						onclick={() => (resetAllDialogOpen = true)}
+						disabled={resettingAll || loading}
+					>
+						<RotateCcwIcon
+							class="mr-1.5 h-3 w-3 {resettingAll ? 'motion-safe:animate-spin' : ''}"
+						/>
+						{hasFilters ? '重置筛选' : '重置全部'}
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						class="hover:border-foreground hover:text-foreground"
+						onclick={openAutoScanDialog}
+					>
+						<AlarmClockCheckIcon
+							class="mr-1.5 h-3 w-3 {autoScanConfig?.enabled ? 'text-primary' : ''}"
+						/>
+						{autoScanConfig?.enabled
+							? `自动检查（${formatScanInterval(autoScanConfig.interval_hours)}）`
+							: '自动检查'}
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						class="hover:border-foreground hover:text-foreground"
+						onclick={handleScanDeleted}
+						disabled={scanningDeleted || submissionSources.length === 0}
+					>
+						<SearchCheckIcon class="mr-1.5 h-3 w-3" />
+						检查删除/失效
+					</Button>
+				</div>
+			</details>
+		</div>
+	{/if}
+
+	{#if loading}
+		<div class="video-ledger" aria-label="正在加载视频">
+			{#each Array(6) as _, index (index)}
+				<div class="video-loading-row" aria-hidden="true">
+					<span></span><span></span><span></span><span></span><span></span>
+				</div>
+			{/each}
+		</div>
+	{:else if videosError}
+		<div role="alert" class="video-state-panel">
+			<div class="video-state-panel__body">
+				<h2>视频加载失败</h2>
+				<p>{videosError}</p>
+				<Button size="sm" variant="outline" onclick={reloadVideos}>重新加载</Button>
+			</div>
+		</div>
+	{:else if videosData?.videos.length}
+		<div class={`video-ledger video-ledger--${$videoViewMode}`}>
+			{#if $videoViewMode === 'ledger'}
+				<div class="video-ledger__head" aria-hidden="true">
+					<span>视频</span><span>来源</span><span>状态</span><span>任务进度</span><span>操作</span>
+				</div>
+			{/if}
+			<div class="video-ledger__list">
+				{#each videosData.videos as video, index (video.id)}
+					<VideoCard
+						{video}
+						{index}
+						layout={$videoViewMode}
+						source={getVideoSource(video)}
+						onReset={async (forceReset: boolean) => {
+							await handleResetVideo(video.id, forceReset);
+						}}
+						onClearAndReset={async () => {
+							await handleClearAndResetVideo(video.id);
+						}}
+					/>
+				{/each}
+			</div>
+		</div>
+
+		<div class="video-pagination">
+			<Pagination
+				currentPage={$appStateStore.currentPage}
+				{totalPages}
+				onPageChange={handlePageChange}
 			/>
-		{/each}
-	</div>
-
-	<!-- 翻页组件 -->
-	<Pagination
-		currentPage={$appStateStore.currentPage}
-		{totalPages}
-		onPageChange={handlePageChange}
-	/>
-{:else}
-	<div class="flex items-center justify-center py-16">
-		<div class="space-y-3 text-center">
-			<p class="text-muted-foreground text-sm">暂无视频数据</p>
-			<p class="text-muted-foreground/70 text-xs">尝试搜索或检查视频来源配置</p>
 		</div>
-	</div>
-{/if}
+	{:else}
+		<div class="video-state-panel">
+			<div class="video-state-panel__body">
+				<h2>暂无视频</h2>
+				<p>尝试更换搜索或筛选条件，或检查视频来源配置。</p>
+			</div>
+		</div>
+	{/if}
+</div>
 
 <AlertDialog.Root bind:open={resetAllDialogOpen}>
 	<AlertDialog.Content>
@@ -783,14 +966,13 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 		</AlertDialog.Header>
 
 		<div class="py-2">
-			<div class="rounded-lg border border-orange-200 bg-orange-50 p-3">
-				<div class="mb-2 flex items-center space-x-2">
+			<div class="warning-callout">
+				<div class="warning-callout__head">
+					<TriangleAlertIcon class="size-4" />
 					<Checkbox id="force-reset-all" bind:checked={forceReset} />
-					<Label for="force-reset-all" class="text-sm font-medium text-orange-700"
-						>⚠️ 强制重置</Label
-					>
+					<Label for="force-reset-all">强制重置</Label>
 				</div>
-				<p class="text-xs leading-relaxed text-orange-700">
+				<p>
 					除重置失败状态外还会检查修复任务状态的标识位 <br />
 					版本升级引入新任务时勾选该选项进行重置，可以允许旧视频执行新任务
 				</p>
@@ -807,11 +989,11 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 			<AlertDialog.Action
 				onclick={handleResetAllVideos}
 				disabled={resettingAll}
-				class={forceReset ? 'bg-orange-600 hover:bg-orange-700' : ''}
+				class={forceReset ? 'bg-destructive hover:bg-destructive/90' : ''}
 			>
 				{#if resettingAll}
-					<RotateCcwIcon class="mr-2 h-4 w-4 animate-spin" />
-					重置中...
+					<RotateCcwIcon class="mr-2 h-4 w-4 motion-safe:animate-spin" />
+					重置中…
 				{:else}
 					{forceReset ? '确认强制重置' : '确认重置'}
 				{/if}
@@ -844,7 +1026,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				<Label for="select-all-submissions" class="text-sm font-medium">全选</Label>
 			</div>
 			<div class="bg-muted mt-3 space-y-2 rounded-md p-3">
-				{#each videoSources?.submission ?? [] as source (source.id)}
+				{#each submissionSources as source (source.id)}
 					<div class="flex items-center space-x-2">
 						<Checkbox
 							id={`submission-${source.id}`}
@@ -855,7 +1037,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 						<Label for={`submission-${source.id}`} class="text-sm">{source.name}</Label>
 					</div>
 				{/each}
-				{#if !videoSources?.submission.length}
+				{#if !submissionSources.length}
 					<p class="text-muted-foreground text-sm">暂无投稿源</p>
 				{/if}
 			</div>
@@ -873,8 +1055,8 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				disabled={scanningDeleted || selectedSubmissionIds.length === 0}
 			>
 				{#if scanningDeleted}
-					<SearchCheckIcon class="mr-2 h-4 w-4 animate-pulse" />
-					检查中...
+					<SearchCheckIcon class="mr-2 h-4 w-4 motion-safe:animate-pulse" />
+					检查中…
 				{:else}
 					开始检查
 				{/if}
@@ -929,9 +1111,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 								disabled={savingAutoScan || loadingAutoScan}
 								onCheckedChange={(checked) => selectAutoScanSubmission(source.id, checked)}
 							/>
-							<Label for={`auto-scan-submission-${source.id}`} class="text-sm"
-								>{source.name}</Label
-							>
+							<Label for={`auto-scan-submission-${source.id}`} class="text-sm">{source.name}</Label>
 						</div>
 					{/each}
 					{#if !submissionSources.length}
@@ -964,7 +1144,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 			<AlertDialog.Cancel disabled={savingAutoScan}>取消</AlertDialog.Cancel>
 			<AlertDialog.Action onclick={confirmAutoScan} disabled={savingAutoScan || loadingAutoScan}>
 				{#if savingAutoScan}
-					保存中...
+					保存中…
 				{:else}
 					保存
 				{/if}

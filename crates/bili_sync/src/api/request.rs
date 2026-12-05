@@ -168,6 +168,11 @@ pub struct InsertSubmissionRequest {
     pub path: String,
 }
 
+#[derive(Deserialize)]
+pub struct UpdateSubmissionHiddenRequest {
+    pub hidden: bool,
+}
+
 #[derive(Deserialize, Validate)]
 pub struct InsertDynamicSourceRequest {
     pub upper_id: i64,

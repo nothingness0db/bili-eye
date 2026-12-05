@@ -12,6 +12,7 @@ pub struct VideoSourcesResponse {
     pub collection: Vec<VideoSource>,
     pub favorite: Vec<VideoSource>,
     pub submission: Vec<VideoSource>,
+    pub hidden_submission: Vec<VideoSource>,
     pub watch_later: Vec<VideoSource>,
 }
 
@@ -202,6 +203,7 @@ pub struct VideoInfo {
     pub bvid: String,
     pub name: String,
     pub upper_name: String,
+    pub cover: String,
     pub valid: bool,
     /// 被标记为已删除的时间，null 表示未被标记
     #[serde(serialize_with = "serialize_optional_utc")]
@@ -463,8 +465,9 @@ pub struct FullSyncVideoSourceResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use chrono::{TimeZone, Utc};
+
+    use super::*;
 
     #[test]
     fn dynamic_api_timestamps_preserve_utc_instants() {

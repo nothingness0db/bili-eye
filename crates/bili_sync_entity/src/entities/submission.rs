@@ -18,6 +18,8 @@ pub struct Model {
     pub rule: Option<Rule>,
     pub filter_option: Option<Json>,
     pub enabled: bool,
+    /// 仅在视频页隐藏该投稿来源，不影响同步、下载和删除检测。
+    pub hidden: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1,0 +1,26 @@
+# Local video demo
+
+All demo data is synthetic and lives under `.demo-runtime/`. The launcher binds the API
+to loopback, sends outbound HTTP through a closed local proxy, disables demo source
+scheduling, and serves only Vite on the LAN/Tailscale interface.
+
+## Start
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 -Restart
+```
+
+The command seeds or refreshes 7 submission sources (one hidden), 2 favorites, 2
+collections, watch later, and 24 videos across complete, waiting, failed, skipped,
+invalid, and deleted states. It reuses 12345/5173 when free and chooses the next free
+ports when occupied.
+
+## Seed or clean
+
+```powershell
+python scripts/demo/seed_video_demo.py --db .demo-runtime/config/data.sqlite
+python scripts/demo/seed_video_demo.py --db .demo-runtime/config/data.sqlite --clean
+```
+
+The seed is repeatable. `--clean` removes only rows marked with the demo path prefix
+and demo BVID prefix.

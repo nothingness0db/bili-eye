@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN" data-ui-theme="ink">
 	<head>
 		<meta charset="utf-8" />
 		<link rel="icon" href="%sveltekit.assets%/favicon.svg" type="image/svg+xml" />
@@ -7,6 +7,15 @@
 		<meta name="referrer" content="no-referrer" />
 		<script>
 			(function () {
+				const uiTheme = localStorage.getItem('bili-eye:ui-theme');
+				if (
+					uiTheme === 'ink' ||
+					uiTheme === 'terrazzo' ||
+					uiTheme === 'vantage' ||
+					uiTheme === 'folio'
+				) {
+					document.documentElement.dataset.uiTheme = uiTheme;
+				}
 				function getThemePreference() {
 					const saved = localStorage.getItem('mode-watcher-mode');
 					if (saved && (saved === 'light' || saved === 'dark')) {

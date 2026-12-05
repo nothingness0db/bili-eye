@@ -11,7 +11,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, Select, TransactionTrait, TryIntoModel,
+    QueryOrder, QuerySelect, Select, TransactionTrait, TryIntoModel,
 };
 
 use crate::adapter::{VideoSource as _, VideoSourceEnum};
@@ -119,6 +119,29 @@ fn apply_created_at_filter(
     query
 }
 
+/// 只有来源为已隐藏投稿的视频从视频页查询和批量操作中排除。
+/// 其他来源的视频 submission_id 为 NULL，不会受隐藏投稿列表影响。
+async fn apply_hidden_submission_filter(
+    mut query: Select<video::Entity>,
+    db: &DatabaseConnection,
+) -> Result<Select<video::Entity>> {
+    let hidden_submission_ids = submission::Entity::find()
+        .select_only()
+        .column(submission::Column::Id)
+        .filter(submission::Column::Hidden.eq(true))
+        .into_tuple::<i32>()
+        .all(db)
+        .await?;
+    if !hidden_submission_ids.is_empty() {
+        query = query.filter(
+            video::Column::SubmissionId
+                .is_null()
+                .or(video::Column::SubmissionId.is_not_in(hidden_submission_ids)),
+        );
+    }
+    Ok(query)
+}
+
 /// 列出视频的基本信息，支持根据视频来源筛选、名称查找和分页
 pub async fn get_videos(
     Extension(db): Extension<DatabaseConnection>,
@@ -150,6 +173,7 @@ pub async fn get_videos(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, params.created_from, params.created_to);
+    query = apply_hidden_submission_filter(query, &db).await?;
     let total_count = query.clone().count(&db).await?;
     Ok(ApiResponse::ok(VideosResponse {
         videos: query
@@ -525,6 +549,7 @@ async fn clear_and_reset_video_status_locked(
             bvid: video_info.bvid,
             name: video_info.name,
             upper_name: video_info.upper_name,
+            cover: video_info.cover,
             valid: video_info.valid,
             deleted_at: video_info.deleted_at,
             should_download: video_info.should_download,
@@ -566,6 +591,7 @@ pub async fn reset_filtered_video_status(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, request.created_from, request.created_to);
+    query = apply_hidden_submission_filter(query, &db).await?;
     let all_videos = query.into_partial_model::<SimpleVideoInfo>().all(&db).await?;
     let all_pages = page::Entity::find()
         .filter(page::Column::VideoId.is_in(all_videos.iter().map(|v| v.id)))
@@ -706,6 +732,7 @@ pub async fn update_filtered_video_status(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, request.created_from, request.created_to);
+    query = apply_hidden_submission_filter(query, &db).await?;
     let mut all_videos = query.into_partial_model::<SimpleVideoInfo>().all(&db).await?;
     let mut all_pages = page::Entity::find()
         .filter(page::Column::VideoId.is_in(all_videos.iter().map(|v| v.id)))
@@ -919,6 +946,7 @@ mod tests {
                 enabled: Set(enabled),
                 rule: Set(None),
                 filter_option: Set(None),
+                hidden: Set(false),
             }
             .insert(&db)
             .await?;
@@ -980,6 +1008,7 @@ mod tests {
             enabled: Set(true),
             rule: Set(None),
             filter_option: Set(None),
+            hidden: Set(false),
         }
         .insert(&db)
         .await?;
@@ -1030,6 +1059,181 @@ mod tests {
             Ok(_) => panic!("empty selection must not schedule a scan"),
         };
         assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        Ok(())
+    }
+
+    async fn insert_hidden_visibility_video(
+        db: &DatabaseConnection,
+        id: i32,
+        source_id: i32,
+        source_type: &str,
+        download_status: u32,
+    ) -> Result<()> {
+        let mut model = video::Model {
+            bvid: format!("BVhidden{id}"),
+            upper_id: 100,
+            upper_name: "same-upper".to_string(),
+            name: format!("video-{id}"),
+            download_status,
+            ..Default::default()
+        }
+        .into_active_model();
+        model.id = Set(id);
+        match source_type {
+            "submission" => model.submission_id = Set(Some(source_id)),
+            "favorite" => model.favorite_id = Set(Some(source_id)),
+            "collection" => model.collection_id = Set(Some(source_id)),
+            "watch_later" => model.watch_later_id = Set(Some(source_id)),
+            _ => panic!("unknown source type"),
+        }
+        model.insert(db).await?;
+        Ok(())
+    }
+
+    async fn video_list_json(db: &DatabaseConnection, request: VideosRequest) -> Result<serde_json::Value> {
+        let response = get_videos(Extension(db.clone()), Query(request))
+            .await
+            .unwrap_or_else(|_| panic!("video list should load"))
+            .into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        Ok(serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 16384).await?,
+        )?)
+    }
+
+    fn unfiltered_videos_request() -> VideosRequest {
+        VideosRequest {
+            collection: None,
+            favorite: None,
+            submission: None,
+            watch_later: None,
+            query: None,
+            status_filter: None,
+            validation_filter: None,
+            created_from: None,
+            created_to: None,
+            page: None,
+            page_size: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn hidden_submission_is_excluded_from_video_lists_counts_and_batch_operations() -> Result<()> {
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        for (id, name, hidden) in [(1, "visible", false), (2, "hidden", true)] {
+            submission::ActiveModel {
+                id: Set(id),
+                upper_id: Set(100 + i64::from(id)),
+                upper_name: Set(name.to_string()),
+                path: Set(format!("/test/{name}")),
+                created_at: Set(String::new()),
+                latest_row_at: Set(chrono::Utc::now().naive_utc()),
+                use_dynamic_api: Set(false),
+                enabled: Set(true),
+                rule: Set(None),
+                filter_option: Set(None),
+                hidden: Set(hidden),
+            }
+            .insert(&db)
+            .await?;
+        }
+        insert_hidden_visibility_video(&db, 1, 1, "submission", 0).await?;
+        insert_hidden_visibility_video(&db, 2, 2, "submission", 0).await?;
+        insert_hidden_visibility_video(&db, 3, 1, "favorite", 0).await?;
+        insert_hidden_visibility_video(&db, 4, 1, "collection", 0).await?;
+        insert_hidden_visibility_video(&db, 5, 1, "watch_later", 0).await?;
+
+        let json = video_list_json(&db, unfiltered_videos_request()).await?;
+        assert_eq!(json["data"]["total_count"], 4);
+        let ids = json["data"]["videos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|video| video["id"].as_i64().unwrap())
+            .collect::<HashSet<_>>();
+        assert_eq!(ids, HashSet::from([1, 3, 4, 5]));
+
+        let mut hidden_only = unfiltered_videos_request();
+        hidden_only.submission = Some(2);
+        let json = video_list_json(&db, hidden_only).await?;
+        assert_eq!(json["data"]["total_count"], 0);
+        assert!(json["data"]["videos"].as_array().unwrap().is_empty());
+
+        let response = update_filtered_video_status(
+            Extension(db.clone()),
+            ValidatedJson(UpdateFilteredVideoStatusRequest {
+                collection: None,
+                favorite: None,
+                submission: None,
+                watch_later: None,
+                query: None,
+                status_filter: None,
+                validation_filter: None,
+                created_from: None,
+                created_to: None,
+                video_updates: vec![crate::api::request::StatusUpdate {
+                    status_index: 0,
+                    status_value: 1,
+                }],
+                page_updates: vec![],
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("batch update should succeed"))
+        .into_response();
+        let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
+        assert_eq!(json["data"]["updated_videos_count"], 4);
+        assert_eq!(video::Entity::find_by_id(2).one(&db).await?.unwrap().download_status, 0);
+
+        // 人为把隐藏视频也设为失败；批量重置仍必须跳过它。
+        let mut hidden_video = video::Entity::find_by_id(2)
+            .one(&db)
+            .await?
+            .unwrap()
+            .into_active_model();
+        hidden_video.download_status = Set(1);
+        hidden_video.update(&db).await?;
+        let response = reset_filtered_video_status(
+            Extension(db.clone()),
+            Json(ResetFilteredVideoStatusRequest {
+                collection: None,
+                favorite: None,
+                submission: None,
+                watch_later: None,
+                query: None,
+                status_filter: None,
+                validation_filter: None,
+                created_from: None,
+                created_to: None,
+                force: false,
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("batch reset should succeed"))
+        .into_response();
+        let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
+        assert_eq!(json["data"]["resetted_videos_count"], 4);
+        assert_eq!(video::Entity::find_by_id(2).one(&db).await?.unwrap().download_status, 1);
+
+        // 后台删除检测仍能显式选中隐藏投稿源。
+        let scan_sources = scan_sources_for_selection(&db, Some(&[2]), None)
+            .await
+            .unwrap_or_else(|_| panic!("hidden submissions must remain scannable"));
+        assert_eq!(names_of(&scan_sources), vec!["「hidden」投稿".to_string()]);
+
+        let mut hidden_submission = submission::Entity::find_by_id(2)
+            .one(&db)
+            .await?
+            .unwrap()
+            .into_active_model();
+        hidden_submission.hidden = Set(false);
+        hidden_submission.update(&db).await?;
+        let mut restored_only = unfiltered_videos_request();
+        restored_only.submission = Some(2);
+        let json = video_list_json(&db, restored_only).await?;
+        assert_eq!(json["data"]["total_count"], 1);
+        assert_eq!(json["data"]["videos"][0]["id"], 2);
         Ok(())
     }
 }

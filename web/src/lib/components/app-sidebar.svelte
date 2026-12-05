@@ -7,9 +7,10 @@
 	import FoldersIcon from '@lucide/svelte/icons/folders';
 	import HeartIcon from '@lucide/svelte/icons/heart';
 	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
-	import PaletteIcon from '@lucide/svelte/icons/palette';
+	import MoonIcon from '@lucide/svelte/icons/moon';
 	import Settings2Icon from '@lucide/svelte/icons/settings-2';
 	import SquareTerminalIcon from '@lucide/svelte/icons/square-terminal';
+	import SunIcon from '@lucide/svelte/icons/sun';
 	import UserIcon from '@lucide/svelte/icons/user';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
 	import { mode, toggleMode } from 'mode-watcher';
@@ -123,9 +124,7 @@
 				<Sidebar.MenuButton size="lg">
 					{#snippet child({ props })}
 						<a href={data.header.href} {...props} onclick={closeMobileSidebar}>
-							<div
-								class="bg-sidebar-primary text-sidebar-primary-foreground flex aspect-square size-8 items-center justify-center rounded-lg"
-							>
+							<div class="sidebar-brand-mark flex aspect-square size-8 items-center justify-center">
 								<data.header.icon class="size-4" />
 							</div>
 							<div class="grid flex-1 text-left text-sm leading-tight">
@@ -177,8 +176,13 @@
 								closeMobileSidebar();
 							}}
 						>
-							<PaletteIcon class="size-4" />
-							<span class="text-sm">{mode.current === 'light' ? '亮色' : '暗色'}</span>
+							{#if mode.current === 'light'}
+								<MoonIcon class="size-4" />
+								<span class="text-sm">切换到夜间</span>
+							{:else}
+								<SunIcon class="size-4" />
+								<span class="text-sm">切换到日间</span>
+							{/if}
 						</button>
 					{/snippet}
 				</Sidebar.MenuButton>

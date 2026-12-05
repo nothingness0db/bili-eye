@@ -19,7 +19,8 @@ use crate::adapter::{_ActiveModel, VideoSource as _, VideoSourceEnum};
 use crate::api::error::InnerApiError;
 use crate::api::request::{
     DefaultPathRequest, FullSyncVideoSourceRequest, InsertCollectionRequest, InsertCollectionsRequest,
-    InsertFavoriteRequest, InsertSubmissionRequest, ScanUpperCollectionsRequest, UpdateVideoSourceRequest,
+    InsertFavoriteRequest, InsertSubmissionRequest, ScanUpperCollectionsRequest, UpdateSubmissionHiddenRequest,
+    UpdateVideoSourceRequest,
 };
 use crate::api::response::{
     FullSyncVideoSourceResponse, InsertCollectionsResponse, ScannedCollection, ScannedCollectionsResponse,
@@ -50,13 +51,14 @@ pub(super) fn router() -> Router {
         .route("/video-sources/collections/batch", post(insert_collections))
         .route("/video-sources/collections/scan", post(scan_upper_collections))
         .route("/video-sources/submissions", post(insert_submission))
+        .route("/video-sources/submissions/{id}/hidden", put(update_submission_hidden))
 }
 
 /// 列出所有视频来源
 pub async fn get_video_sources(
     Extension(db): Extension<DatabaseConnection>,
 ) -> Result<ApiResponse<VideoSourcesResponse>, ApiError> {
-    let (collection, favorite, submission, mut watch_later) = tokio::try_join!(
+    let (collection, favorite, submission, hidden_submission, mut watch_later) = tokio::try_join!(
         collection::Entity::find()
             .select_only()
             .columns([collection::Column::Id, collection::Column::Name])
@@ -71,6 +73,14 @@ pub async fn get_video_sources(
             .select_only()
             .column(submission::Column::Id)
             .column_as(submission::Column::UpperName, "name")
+            .filter(submission::Column::Hidden.eq(false))
+            .into_model::<VideoSource>()
+            .all(&db),
+        submission::Entity::find()
+            .select_only()
+            .column(submission::Column::Id)
+            .column_as(submission::Column::UpperName, "name")
+            .filter(submission::Column::Hidden.eq(true))
             .into_model::<VideoSource>()
             .all(&db),
         watch_later::Entity::find()
@@ -91,8 +101,24 @@ pub async fn get_video_sources(
         collection,
         favorite,
         submission,
+        hidden_submission,
         watch_later,
     }))
+}
+
+/// 设置单个投稿源是否仅在视频页隐藏；不影响该来源的后台同步与下载。
+pub async fn update_submission_hidden(
+    Path(id): Path<i32>,
+    Extension(db): Extension<DatabaseConnection>,
+    Json(request): Json<UpdateSubmissionHiddenRequest>,
+) -> Result<ApiResponse<bool>, ApiError> {
+    let Some(model) = submission::Entity::find_by_id(id).one(&db).await? else {
+        return Err(InnerApiError::NotFound(id).into());
+    };
+    let mut active_model: submission::ActiveModel = model.into();
+    active_model.hidden = Set(request.hidden);
+    active_model.update(&db).await?;
+    Ok(ApiResponse::ok(request.hidden))
 }
 
 /// 获取视频来源详情
@@ -644,4 +670,88 @@ pub async fn insert_submission(
     .exec(&db)
     .await?;
     Ok(ApiResponse::ok(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::response::IntoResponse;
+    use bili_sync_migration::{Migrator, MigratorTrait};
+    use sea_orm::Database;
+
+    use super::*;
+
+    fn submission_fixture(id: i32, name: &str) -> submission::ActiveModel {
+        submission::ActiveModel {
+            id: Set(id),
+            upper_id: Set(i64::from(id)),
+            upper_name: Set(name.to_string()),
+            path: Set(format!("/test/{name}")),
+            created_at: Set(String::new()),
+            latest_row_at: Set(chrono::Utc::now().naive_utc()),
+            use_dynamic_api: Set(false),
+            enabled: Set(true),
+            rule: Set(None),
+            filter_option: Set(None),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn submission_visibility_persists_and_old_rows_default_to_visible() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("bili-sync-submission-hidden-{}.sqlite", uuid::Uuid::new_v4()));
+        let url = format!("sqlite:{}?mode=rwc", path.display());
+        let db = Database::connect(&url).await?;
+        Migrator::up(&db, None).await?;
+        submission_fixture(1, "visible").insert(&db).await?;
+        submission_fixture(2, "hidden").insert(&db).await?;
+
+        // 迁移新增列时未写 hidden 的旧记录必须按 false 处理。
+        assert!(!submission::Entity::find_by_id(1).one(&db).await?.unwrap().hidden);
+        let response = get_video_sources(Extension(db.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("video sources should load"))
+            .into_response();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
+        assert_eq!(json["data"]["submission"].as_array().unwrap().len(), 2);
+        assert_eq!(json["data"]["hidden_submission"].as_array().unwrap().len(), 0);
+
+        update_submission_hidden(
+            Path(2),
+            Extension(db.clone()),
+            Json(UpdateSubmissionHiddenRequest { hidden: true }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("hiding a submission should succeed"));
+        let invalid = update_submission_hidden(
+            Path(999),
+            Extension(db.clone()),
+            Json(UpdateSubmissionHiddenRequest { hidden: true }),
+        )
+        .await
+        .err()
+        .expect("unknown submission ids must be rejected");
+        assert_eq!(invalid.into_response().status(), axum::http::StatusCode::NOT_FOUND);
+        db.close().await?;
+
+        // 模拟服务重启后重新连接同一个 SQLite 文件。
+        let db = Database::connect(&url).await?;
+        assert!(submission::Entity::find_by_id(2).one(&db).await?.unwrap().hidden);
+        let response = get_video_sources(Extension(db.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("video sources should load after restart"))
+            .into_response();
+        let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
+        assert_eq!(json["data"]["submission"].as_array().unwrap().len(), 1);
+        assert_eq!(json["data"]["hidden_submission"][0]["id"], 2);
+
+        // 回滚只移除隐藏标记列，投稿来源本体保留；重新升级后默认恢复可见。
+        Migrator::down(&db, Some(1)).await?;
+        Migrator::up(&db, Some(1)).await?;
+        assert_eq!(submission::Entity::find().count(&db).await?, 2);
+        assert!(!submission::Entity::find_by_id(2).one(&db).await?.unwrap().hidden);
+        db.close().await?;
+        tokio::fs::remove_file(path).await?;
+        Ok(())
+    }
 }
