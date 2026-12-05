@@ -308,17 +308,12 @@
 					<Button
 						type="button"
 						variant={$uiTheme === theme.id ? 'default' : 'outline'}
-						class="h-auto min-w-0 justify-start px-3 py-3 text-left"
+						class="h-11 min-w-0 justify-start px-3 py-0 text-left"
 						aria-pressed={$uiTheme === theme.id}
 						onclick={() => setUiTheme(theme.id)}
 					>
 						<span class={`theme-swatch ${theme.swatchClass}`} aria-hidden="true"></span>
-						<span class="min-w-0 flex-1">
-							<span class="block truncate text-sm font-semibold">{theme.label}</span>
-							<span class="block truncate text-xs text-current opacity-70">
-								{theme.description}
-							</span>
-						</span>
+						<span class="min-w-0 flex-1 truncate text-sm font-semibold">{theme.label}</span>
 						{#if $uiTheme === theme.id}
 							<CheckIcon class="size-4 shrink-0" aria-hidden="true" />
 						{/if}
