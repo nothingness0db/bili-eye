@@ -12,6 +12,7 @@ pub struct VideoSourcesResponse {
     pub collection: Vec<VideoSource>,
     pub favorite: Vec<VideoSource>,
     pub submission: Vec<VideoSource>,
+    pub hidden_submission: Vec<VideoSource>,
     pub watch_later: Vec<VideoSource>,
 }
 
@@ -463,8 +464,9 @@ pub struct FullSyncVideoSourceResponse {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use chrono::{TimeZone, Utc};
+
+    use super::*;
 
     #[test]
     fn dynamic_api_timestamps_preserve_utc_instants() {

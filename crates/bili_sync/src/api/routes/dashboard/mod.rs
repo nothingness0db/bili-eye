@@ -164,9 +164,10 @@ ORDER BY
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use bili_sync_migration::{Migrator, MigratorTrait};
     use sea_orm::Database;
+
+    use super::*;
 
     #[tokio::test]
     async fn task_board_reports_idle_without_a_scan() -> anyhow::Result<()> {

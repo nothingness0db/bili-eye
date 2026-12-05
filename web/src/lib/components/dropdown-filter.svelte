@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
+	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import TrashIcon from '@lucide/svelte/icons/trash';
 	import { tick } from 'svelte';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
@@ -21,11 +22,20 @@
 	interface Props {
 		filters: Record<string, Filter> | null;
 		selectedLabel: SelectedLabel | null;
+		hiddenValues?: Record<string, string>;
 		onSelect?: (type: string, id: string) => void;
 		onRemove?: () => void;
+		onRestore?: (type: string, id: string) => void;
 	}
 
-	let { filters, selectedLabel = $bindable(), onSelect, onRemove }: Props = $props();
+	let {
+		filters,
+		selectedLabel = $bindable(),
+		hiddenValues = {},
+		onSelect,
+		onRemove,
+		onRestore
+	}: Props = $props();
 
 	let open = $state(false);
 	let triggerRef = $state<HTMLButtonElement>(null!);
@@ -100,6 +110,25 @@
 												</Command.Item>
 											{/each}
 										</Command.Group>
+										{#if key === 'submission' && Object.keys(hiddenValues).length > 0}
+											<Command.Separator />
+											<Command.Group heading="已隐藏">
+												{#each Object.entries(hiddenValues) as [id, name] (id)}
+													<Command.Item
+														value={`${name} 恢复`}
+														class="text-xs"
+														onSelect={() => {
+															closeAndFocusTrigger();
+															onRestore?.(key, id);
+														}}
+													>
+														<RotateCcwIcon class="mr-2 size-3" />
+														<span class="truncate">{name}</span>
+														<span class="text-muted-foreground ml-auto text-[10px]">恢复</span>
+													</Command.Item>
+												{/each}
+											</Command.Group>
+										{/if}
 									</Command.List>
 								</Command.Root>
 							</DropdownMenu.SubContent>

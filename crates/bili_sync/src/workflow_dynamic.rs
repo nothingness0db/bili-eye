@@ -2258,11 +2258,12 @@ mod tests {
     #[tokio::test]
     async fn shared_reply_migration_backfills_associations_and_can_retry() -> Result<()> {
         let db = test_database().await?;
-        Migrator::down(&db, Some(1)).await?;
+        let reply_scope_steps = reply_scope_migration_steps();
+        Migrator::down(&db, Some(reply_scope_steps)).await?;
         insert_dynamic(&db, "migration-first").await?;
         insert_dynamic(&db, "migration-second").await?;
         db.execute_unprepared("INSERT INTO reply (rpid,dynamic_id,uname,avatar,content,ctime,valid) VALUES (42,'migration-first','name','','history','2026-01-01 00:00:00',0)").await?;
-        Migrator::up(&db, Some(1)).await?;
+        Migrator::up(&db, Some(reply_scope_steps)).await?;
         assert_eq!(reply::Entity::find().count(&db).await?, 2);
         for row in reply::Entity::find().all(&db).await? {
             assert!(!row.valid);
@@ -2273,9 +2274,18 @@ mod tests {
         Migrator::up(&db, None).await?;
         assert_eq!(reply::Entity::find().count(&db).await?, 2);
         // 拒绝有损降级，两个账号的关联与历史都必须保留。
-        assert!(Migrator::down(&db, Some(1)).await.is_err());
+        assert!(Migrator::down(&db, Some(reply_scope_steps)).await.is_err());
         assert_eq!(reply::Entity::find().count(&db).await?, 2);
         Ok(())
+    }
+
+    fn reply_scope_migration_steps() -> u32 {
+        Migrator::migrations()
+            .iter()
+            .rev()
+            .take_while(|m| m.name() != "m20261020_000001_scope_reply_to_dynamic")
+            .count() as u32
+            + 1
     }
 
     #[tokio::test]

@@ -153,10 +153,11 @@ async fn execute_page_update_batch(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use bili_sync_migration::{Migrator, MigratorTrait};
     use chrono::Utc;
     use sea_orm::{ActiveModelTrait, Database, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder};
+
+    use super::*;
 
     #[tokio::test]
     async fn validity_filters_keep_deleted_and_unavailable_records_separate() -> anyhow::Result<()> {

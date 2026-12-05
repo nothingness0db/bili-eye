@@ -6,21 +6,22 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import SquarePenIcon from '@lucide/svelte/icons/square-pen';
 	import SearchCheckIcon from '@lucide/svelte/icons/search-check';
+	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import api from '$lib/api';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
-import type {
-	VideosResponse,
-	VideoSourcesResponse,
-	ApiError,
-	VideoSource,
-	UpdateFilteredVideoStatusRequest,
-	VideoInfo,
-	AutoDeleteScanPolicy,
-	Config
-} from '$lib/types';
-import { Switch } from '$lib/components/ui/switch/index.js';
-import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
+	import type {
+		VideosResponse,
+		VideoSourcesResponse,
+		ApiError,
+		VideoSource,
+		UpdateFilteredVideoStatusRequest,
+		VideoInfo,
+		AutoDeleteScanPolicy,
+		Config
+	} from '$lib/types';
+	import { Switch } from '$lib/components/ui/switch/index.js';
+	import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
@@ -71,7 +72,11 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let scanDeletedDialogOpen = false;
 	let scanningDeleted = false;
 	let selectedSubmissionIds: number[] = [];
-	$: submissionSources = videoSources?.submission ?? [];
+	let hidingSubmission = false;
+	$: submissionSources = [
+		...(videoSources?.submission ?? []),
+		...(videoSources?.hidden_submission ?? [])
+	];
 	$: allSubmissionsSelected =
 		submissionSources.length > 0 &&
 		submissionSources.every((source) => selectedSubmissionIds.includes(source.id));
@@ -125,7 +130,8 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let autoScanIds: number[] = [];
 	let autoScanIntervalHours = 24;
 	$: autoScanAllSelected =
-		submissionSources.length > 0 && submissionSources.every((source) => autoScanIds.includes(source.id));
+		submissionSources.length > 0 &&
+		submissionSources.every((source) => autoScanIds.includes(source.id));
 	$: autoScanSomeSelected = autoScanIds.length > 0 && !autoScanAllSelected;
 
 	function formatScanInterval(hours: number) {
@@ -205,7 +211,14 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 	let videoSourcesError: string | null = null;
 	let loadingVideoSources = false;
 	let filters: Record<string, Filter> | null = null;
+	let hiddenSourceValues: Record<string, string> = {};
 	let sourceMap: SvelteMap<string, { type: string; name: string }> = new SvelteMap();
+	$: selectedSubmissionSource =
+		$appStateStore.videoSource?.type === 'submission'
+			? (videoSources?.submission.find(
+					(source) => source.id === Number($appStateStore.videoSource?.id)
+				) ?? null)
+			: null;
 
 	function getApiParams(searchParams: URLSearchParams) {
 		let videoSource = null;
@@ -324,6 +337,54 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 			createdFrom,
 			createdTo
 		);
+	}
+
+	async function hideSelectedSubmission() {
+		if (!selectedSubmissionSource || hidingSubmission) return;
+		const source = selectedSubmissionSource;
+		hidingSubmission = true;
+		try {
+			await api.setSubmissionHidden(source.id, { hidden: true });
+			await loadVideoSources();
+			setAll(
+				$appStateStore.query,
+				0,
+				null,
+				$appStateStore.statusFilter,
+				$appStateStore.validationFilter,
+				$appStateStore.createdFrom,
+				$appStateStore.createdTo
+			);
+			toast.success('已永久隐藏', {
+				description: `用户投稿「${source.name}」已从视频页来源和视频列表中隐藏`
+			});
+			goto(`/${ToQuery($appStateStore)}`);
+		} catch (error) {
+			console.error('隐藏投稿失败：', error);
+			toast.error('隐藏失败', {
+				description: (error as ApiError).message
+			});
+		} finally {
+			hidingSubmission = false;
+		}
+	}
+
+	async function restoreSubmission(type: string, id: string) {
+		if (type !== 'submission') return;
+		const sourceId = Number(id);
+		const source = videoSources?.hidden_submission.find((item) => item.id === sourceId);
+		try {
+			await api.setSubmissionHidden(sourceId, { hidden: false });
+			await loadVideoSources();
+			toast.success('已恢复', {
+				description: source ? `用户投稿「${source.name}」已恢复显示` : '用户投稿已恢复显示'
+			});
+		} catch (error) {
+			console.error('恢复投稿失败：', error);
+			toast.error('恢复失败', {
+				description: (error as ApiError).message
+			});
+		}
 	}
 
 	async function handlePageChange(pageNum: number) {
@@ -507,18 +568,23 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 
 	$: if (videoSources) {
 		filters = Object.fromEntries(
-			Object.values(VIDEO_SOURCES).map((source) => [
-				source.type,
-				{
-					name: source.title,
-					icon: source.icon,
-					values: Object.fromEntries(
-						(videoSources![source.type as keyof VideoSourcesResponse] as VideoSource[]).map(
-							(item) => [item.id, item.name]
-						)
-					)
-				}
-			])
+			Object.values(VIDEO_SOURCES).map((source) => {
+				const sourceList =
+					source.type === 'submission'
+						? videoSources!.submission
+						: (videoSources![source.type as keyof VideoSourcesResponse] as VideoSource[]);
+				return [
+					source.type,
+					{
+						name: source.title,
+						icon: source.icon,
+						values: Object.fromEntries(sourceList.map((item) => [item.id, item.name]))
+					}
+				];
+			})
+		);
+		hiddenSourceValues = Object.fromEntries(
+			videoSources.hidden_submission.map((item) => [item.id, item.name])
 		);
 		sourceMap.clear();
 		for (const source of Object.values(VIDEO_SOURCES)) {
@@ -530,8 +596,15 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				});
 			}
 		}
+		for (const item of videoSources.hidden_submission) {
+			sourceMap.set(`submission:${item.id}`, {
+				type: 'submission',
+				name: item.name
+			});
+		}
 	} else {
 		filters = null;
+		hiddenSourceValues = {};
 		sourceMap.clear();
 	}
 
@@ -629,6 +702,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 			<span class="text-muted-foreground text-xs">来源:</span>
 			<DropdownFilter
 				{filters}
+				hiddenValues={hiddenSourceValues}
 				selectedLabel={$appStateStore.videoSource}
 				onSelect={(type, id) => {
 					setAll(
@@ -654,7 +728,20 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 					);
 					goto(`/${ToQuery($appStateStore)}`);
 				}}
+				onRestore={restoreSubmission}
 			/>
+			{#if selectedSubmissionSource}
+				<Button
+					size="sm"
+					variant="outline"
+					class="hover:bg-destructive/10 hover:text-destructive h-7 cursor-pointer text-xs"
+					onclick={hideSelectedSubmission}
+					disabled={hidingSubmission}
+				>
+					<EyeOffIcon class="mr-1 size-3" />
+					{hidingSubmission ? '隐藏中...' : '永久隐藏'}
+				</Button>
+			{/if}
 		</div>
 	</div>
 </div>
@@ -710,7 +797,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				variant="outline"
 				class="hover:bg-accent hover:text-accent-foreground h-8 cursor-pointer text-xs font-medium"
 				onclick={handleScanDeleted}
-				disabled={scanningDeleted || !videoSources?.submission.length}
+				disabled={scanningDeleted || submissionSources.length === 0}
 			>
 				<SearchCheckIcon class="mr-1.5 h-3 w-3" />
 				检查删除/失效
@@ -844,7 +931,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 				<Label for="select-all-submissions" class="text-sm font-medium">全选</Label>
 			</div>
 			<div class="bg-muted mt-3 space-y-2 rounded-md p-3">
-				{#each videoSources?.submission ?? [] as source (source.id)}
+				{#each submissionSources as source (source.id)}
 					<div class="flex items-center space-x-2">
 						<Checkbox
 							id={`submission-${source.id}`}
@@ -855,7 +942,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 						<Label for={`submission-${source.id}`} class="text-sm">{source.name}</Label>
 					</div>
 				{/each}
-				{#if !videoSources?.submission.length}
+				{#if !submissionSources.length}
 					<p class="text-muted-foreground text-sm">暂无投稿源</p>
 				{/if}
 			</div>
@@ -929,9 +1016,7 @@ import AlarmClockCheckIcon from '@lucide/svelte/icons/alarm-clock-check';
 								disabled={savingAutoScan || loadingAutoScan}
 								onCheckedChange={(checked) => selectAutoScanSubmission(source.id, checked)}
 							/>
-							<Label for={`auto-scan-submission-${source.id}`} class="text-sm"
-								>{source.name}</Label
-							>
+							<Label for={`auto-scan-submission-${source.id}`} class="text-sm">{source.name}</Label>
 						</div>
 					{/each}
 					{#if !submissionSources.length}

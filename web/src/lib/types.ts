@@ -26,7 +26,12 @@ export interface VideoSourcesResponse {
 	collection: VideoSource[];
 	favorite: VideoSource[];
 	submission: VideoSource[];
+	hidden_submission: VideoSource[];
 	watch_later: VideoSource[];
+}
+
+export interface UpdateSubmissionHiddenRequest {
+	hidden: boolean;
 }
 
 export interface VideoInfo {

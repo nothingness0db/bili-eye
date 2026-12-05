@@ -15,9 +15,11 @@ pub async fn background_permit() -> RwLockReadGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::sync::Arc;
+
     use tokio::sync::Notify;
+
+    use super::*;
 
     #[tokio::test]
     async fn video_waits_for_current_page_and_runs_before_later_background_requests() {
