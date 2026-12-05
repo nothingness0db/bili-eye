@@ -1,5 +1,5 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: Ink / Terrazzo / Vantage (deals 1-3/3, seed local-video-library-workbench-e0a4·124b72fe·2026-12-05·r0) · redesign: full
- * nav: existing sidebar shell, retuned · signature: five-segment download ledger · states: loading, empty, error, full · colorways: 3 themes x day/night = 6
+ * nav: existing sidebar shell, retuned · signature: five-segment download ledger · views: cards (default), ledger, covers · states: loading, empty, error, full · colorways: 3 themes x day/night = 6
  * axes: Ink paper/night + Terrazzo off-white/charcoal + Vantage daylight/steel · posture: restrained · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4 · weakest: E, three coexisting themes require one DOM and one state vocabulary; shared components carry all three skins through tokens */
 /* Hallmark · answered F4 · filled recipes belong to the current pagination state and destructive confirmation dialogs
@@ -151,6 +151,44 @@ body {
 	align-items: stretch;
 	gap: var(--space-md);
 	margin: 0;
+}
+
+.video-workbench__aside {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: var(--space-sm);
+}
+
+.video-view-switch {
+	display: inline-flex;
+	gap: var(--space-2xs);
+	padding: var(--space-2xs);
+	border: var(--rule-hair) solid var(--color-rule);
+	border-radius: calc(var(--radius-control) + 2px);
+	background: var(--color-paper-2);
+}
+
+.video-view-switch__button[data-slot='button'] {
+	min-height: 30px;
+	border-color: transparent;
+	border-radius: var(--radius-control);
+	background: transparent;
+	box-shadow: none;
+	color: var(--color-muted);
+	font-size: var(--text-xs);
+}
+
+.video-view-switch__button[data-slot='button']:hover {
+	border-color: var(--color-rule);
+	background: var(--color-plate);
+	color: var(--color-ink);
+}
+
+.video-view-switch__button[data-slot='button'].is-active {
+	border-color: var(--color-primary-action);
+	background: var(--color-primary-action);
+	color: var(--color-primary-action-ink);
 }
 
 .video-summary__item {
@@ -798,6 +836,11 @@ body {
 		align-items: start;
 	}
 
+	.video-workbench__aside {
+		width: 100%;
+		align-items: flex-start;
+	}
+
 	.video-workbench__summary {
 		width: 100%;
 	}
@@ -877,6 +920,19 @@ body {
 		gap: var(--space-sm);
 		padding-top: 0;
 		padding-bottom: var(--space-md);
+	}
+
+	.video-workbench__aside {
+		gap: var(--space-xs);
+	}
+
+	.video-view-switch {
+		width: 100%;
+	}
+
+	.video-view-switch__button[data-slot='button'] {
+		flex: 1;
+		min-height: 44px;
 	}
 
 	.video-workbench__title {
@@ -1017,5 +1073,169 @@ body {
 	.video-state-panel {
 		min-height: 180px;
 		padding: var(--space-lg);
+	}
+}
+
+.video-ledger--cards .video-ledger__list,
+.video-ledger--covers .video-ledger__list {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: var(--space-md);
+	padding-top: var(--space-md);
+}
+
+.video-card--cards.video-card--default,
+.video-card--covers.video-card--default {
+	display: grid;
+	height: 100%;
+	min-height: 0;
+	align-content: start;
+	gap: var(--space-sm);
+	padding: var(--space-md);
+	border: var(--rule-hair) solid var(--color-rule);
+	border-radius: var(--radius-card);
+	background: var(--color-plate);
+	color: var(--color-ink);
+	box-shadow: none;
+}
+
+.video-card--cards.video-card--default {
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.video-card--cards .video-card__title-cell {
+	grid-column: 1;
+	grid-row: 1;
+	min-height: 48px;
+}
+
+.video-card--cards .video-card__status {
+	grid-column: 2;
+	grid-row: 1;
+	align-self: start;
+}
+
+.video-card--cards .video-card__source,
+.video-card--cards .video-card__progress,
+.video-card--cards .video-card__actions,
+.video-card--covers .video-card__source,
+.video-card--covers .video-card__progress,
+.video-card--covers .video-card__actions {
+	grid-column: 1 / -1;
+}
+
+.video-card--cards .video-card__source,
+.video-card--covers .video-card__source {
+	min-height: 28px;
+}
+
+.video-card--cards .video-card__actions,
+.video-card--covers .video-card__actions {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 40px;
+	align-self: end;
+	margin-top: auto;
+}
+
+.video-card--covers.video-card--default {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	padding: 0;
+}
+
+.video-card--covers .video-card__cover {
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	overflow: hidden;
+	border-bottom: var(--rule-hair) solid var(--color-rule);
+	background: var(--color-paper-3);
+	color: var(--color-ink);
+}
+
+.video-card--covers .video-card__cover img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.video-card__cover-fallback {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	align-items: center;
+	justify-content: center;
+	color: var(--color-muted);
+}
+
+.video-card--covers .video-card__title-cell {
+	padding: var(--space-md) var(--space-md) 0;
+}
+
+.video-card--covers .video-card__source,
+.video-card--covers .video-card__progress,
+.video-card--covers .video-card__actions {
+	margin-inline: var(--space-md);
+}
+
+.video-card--covers .video-card__status {
+	position: absolute;
+	top: var(--space-xs);
+	right: var(--space-xs);
+}
+
+.video-card--covers .video-card__actions {
+	width: calc(100% - (var(--space-md) * 2));
+	padding-bottom: var(--space-md);
+}
+
+:root[data-ui-theme='terrazzo'] .video-card--cards.video-card--default,
+:root[data-ui-theme='terrazzo'] .video-card--covers.video-card--default {
+	border: 2px solid var(--color-ink);
+	background: var(--color-plate);
+	color: var(--color-ink);
+	box-shadow: var(--theme-card-offset) var(--theme-card-offset) 0 var(--color-paper-3);
+}
+
+:root[data-ui-theme='terrazzo'] .video-card--cards.video-card--default:hover,
+:root[data-ui-theme='terrazzo'] .video-card--covers.video-card--default:hover {
+	box-shadow: var(--theme-card-offset) var(--theme-card-offset) 0 var(--color-ink);
+}
+
+:root[data-ui-theme='vantage'] .video-card--cards.video-card--default,
+:root[data-ui-theme='vantage'] .video-card--covers.video-card--default {
+	background: var(--color-paper-2);
+	color: var(--color-ink);
+}
+
+@media (max-width: 78rem) {
+	.video-ledger--cards .video-ledger__list,
+	.video-ledger--covers .video-ledger__list {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 60rem) {
+	.video-ledger--cards .video-ledger__list,
+	.video-ledger--covers .video-ledger__list {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 40rem) {
+	.video-ledger--cards .video-ledger__list,
+	.video-ledger--covers .video-ledger__list {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.video-card--cards.video-card--default,
+	.video-card--covers.video-card--default {
+		min-height: 0;
+	}
+
+	.video-card--cards .video-card__actions,
+	.video-card--covers .video-card__actions {
+		grid-template-columns: minmax(0, 1fr) 44px;
 	}
 }

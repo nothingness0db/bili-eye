@@ -3,6 +3,7 @@ auth_data
 *.sqlite*
 debug*
 node_modules
+__pycache__/
 .hallmark
 .demo-runtime
 docs/.vitepress/cache

@@ -11,6 +11,7 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import HeartIcon from '@lucide/svelte/icons/heart';
+	import ImageIcon from '@lucide/svelte/icons/image';
 	import InfoIcon from '@lucide/svelte/icons/info';
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import SquareArrowOutUpRightIcon from '@lucide/svelte/icons/square-arrow-out-up-right';
@@ -24,6 +25,8 @@
 	export let source: { type: string; name: string } | null = null;
 	export let showActions: boolean = true;
 	export let mode: 'default' | 'detail' | 'page' = 'default';
+	export let layout: 'ledger' | 'cards' | 'covers' = 'ledger';
+	export let index = 0;
 	export let customTitle: string = '';
 	export let customSubtitle: string = '';
 	export let taskNames: string[] = [];
@@ -143,10 +146,30 @@
 	$: displayTitle = customTitle || video.name;
 	$: displaySubtitle = customSubtitle || video.upper_name;
 	$: deletedAtText = video.deleted_at ? new Date(video.deleted_at).toLocaleString() : null;
-	$: cardClasses = mode === 'default' ? 'video-card--default' : 'video-card--embedded';
+	$: cardClasses = `${mode === 'default' ? 'video-card--default' : 'video-card--embedded'} video-card--${layout}`;
 </script>
 
 <article class={`video-card ${cardClasses}`} data-status={overallStatus.tone}>
+	{#if layout === 'covers'}
+		<div class="video-card__cover">
+			{#if video.cover}
+				<img
+					src={video.cover}
+					alt={`${displayTitle} 封面`}
+					width="640"
+					height="360"
+					loading={index === 0 ? 'eager' : 'lazy'}
+					fetchpriority={index === 0 ? 'high' : 'auto'}
+					decoding="async"
+				/>
+			{:else}
+				<div class="video-card__cover-fallback" aria-hidden="true">
+					<ImageIcon class="size-7" />
+				</div>
+			{/if}
+		</div>
+	{/if}
+
 	<div class="video-card__title-cell">
 		<div class="video-card__title-stack">
 			<h3 class="video-card__title" title={displayTitle}>{displayTitle}</h3>

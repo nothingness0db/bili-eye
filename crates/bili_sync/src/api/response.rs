@@ -203,6 +203,7 @@ pub struct VideoInfo {
     pub bvid: String,
     pub name: String,
     pub upper_name: String,
+    pub cover: String,
     pub valid: bool,
     /// 被标记为已删除的时间，null 表示未被标记
     #[serde(serialize_with = "serialize_optional_utc")]

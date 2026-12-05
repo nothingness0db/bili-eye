@@ -548,6 +548,7 @@ def seed_videos(
         created_at = demo_created_at(video.age_hours)
         download_status, valid, deleted_at, should_download = video_state_values(video.state)
         tags = json.dumps(["bili-eye-demo", video.state], ensure_ascii=True, separators=(",", ":"))
+        cover = f"/demo-covers/cover-{(DEMO_VIDEOS.index(video) % 8) + 1:02d}.svg"
         values = (
             collection_id,
             favorite_id,
@@ -562,7 +563,7 @@ def seed_videos(
             video.category,
             video.bvid,
             f"Synthetic {video.state} sample for the bili-eye video page.",
-            "",
+            cover,
             created_at,
             created_at,
             created_at,

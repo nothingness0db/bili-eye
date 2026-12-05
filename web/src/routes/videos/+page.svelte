@@ -8,6 +8,9 @@
 	import SearchCheckIcon from '@lucide/svelte/icons/search-check';
 	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
+	import ImageIcon from '@lucide/svelte/icons/image';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import Rows3Icon from '@lucide/svelte/icons/rows-3';
 	import api from '$lib/api';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
@@ -51,6 +54,12 @@
 	import ValidationFilter from '$lib/components/validation-filter.svelte';
 	import CreatedTimeFilter from '$lib/components/created-time-filter.svelte';
 	import { SvelteMap } from 'svelte/reactivity';
+	import {
+		VIDEO_VIEW_MODES,
+		initializeVideoViewMode,
+		setVideoViewMode,
+		videoViewMode
+	} from '$lib/stores/video-view-mode';
 
 	const pageSize = 20;
 
@@ -625,6 +634,7 @@
 				label: '视频'
 			}
 		]);
+		initializeVideoViewMode();
 		mounted = true;
 		void loadVideoSources();
 		void loadAutoScanConfig();
@@ -649,22 +659,46 @@
 			<h1 class="video-workbench__title">视频台账</h1>
 			<p class="video-workbench__intro">从收藏、合集、投稿和稍后再看统一查看下载状态。</p>
 		</div>
-		{#if videoSources}
-			<dl class="video-workbench__summary">
-				<div class="video-summary__item">
-					<dt>当前结果</dt>
-					<dd>{videosData?.total_count ?? 0}</dd>
-				</div>
-				<div class="video-summary__item">
-					<dt>可见来源</dt>
-					<dd>{visibleSourceCount}</dd>
-				</div>
-				<div class="video-summary__item">
-					<dt>已隐藏 UP</dt>
-					<dd>{hiddenSourceCount}</dd>
-				</div>
-			</dl>
-		{/if}
+		<div class="video-workbench__aside">
+			<div class="video-view-switch" role="group" aria-label="视频显示模式">
+				{#each VIDEO_VIEW_MODES as mode (mode.id)}
+					<Button
+						size="sm"
+						variant={$videoViewMode === mode.id ? 'default' : 'outline'}
+						class={`video-view-switch__button ${$videoViewMode === mode.id ? 'is-active' : ''}`}
+						aria-pressed={$videoViewMode === mode.id}
+						aria-label={`${mode.label}视图`}
+						title={`${mode.label}视图`}
+						onclick={() => setVideoViewMode(mode.id)}
+					>
+						{#if mode.id === 'ledger'}
+							<Rows3Icon class="size-4" aria-hidden="true" />
+						{:else if mode.id === 'cards'}
+							<LayoutGridIcon class="size-4" aria-hidden="true" />
+						{:else}
+							<ImageIcon class="size-4" aria-hidden="true" />
+						{/if}
+						<span class="video-view-switch__label">{mode.label}</span>
+					</Button>
+				{/each}
+			</div>
+			{#if videoSources}
+				<dl class="video-workbench__summary">
+					<div class="video-summary__item">
+						<dt>当前结果</dt>
+						<dd>{videosData?.total_count ?? 0}</dd>
+					</div>
+					<div class="video-summary__item">
+						<dt>可见来源</dt>
+						<dd>{visibleSourceCount}</dd>
+					</div>
+					<div class="video-summary__item">
+						<dt>已隐藏 UP</dt>
+						<dd>{hiddenSourceCount}</dd>
+					</div>
+				</dl>
+			{/if}
+		</div>
 	</header>
 
 	{#if videoSourcesError}
@@ -873,14 +907,18 @@
 			</div>
 		</div>
 	{:else if videosData?.videos.length}
-		<div class="video-ledger">
-			<div class="video-ledger__head" aria-hidden="true">
-				<span>视频</span><span>来源</span><span>状态</span><span>任务进度</span><span>操作</span>
-			</div>
+		<div class={`video-ledger video-ledger--${$videoViewMode}`}>
+			{#if $videoViewMode === 'ledger'}
+				<div class="video-ledger__head" aria-hidden="true">
+					<span>视频</span><span>来源</span><span>状态</span><span>任务进度</span><span>操作</span>
+				</div>
+			{/if}
 			<div class="video-ledger__list">
-				{#each videosData.videos as video (video.id)}
+				{#each videosData.videos as video, index (video.id)}
 					<VideoCard
 						{video}
+						{index}
+						layout={$videoViewMode}
 						source={getVideoSource(video)}
 						onReset={async (forceReset: boolean) => {
 							await handleResetVideo(video.id, forceReset);

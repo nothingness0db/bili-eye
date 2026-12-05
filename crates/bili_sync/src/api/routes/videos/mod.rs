@@ -549,6 +549,7 @@ async fn clear_and_reset_video_status_locked(
             bvid: video_info.bvid,
             name: video_info.name,
             upper_name: video_info.upper_name,
+            cover: video_info.cover,
             valid: video_info.valid,
             deleted_at: video_info.deleted_at,
             should_download: video_info.should_download,

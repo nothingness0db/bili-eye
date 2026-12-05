@@ -39,6 +39,7 @@ export interface VideoInfo {
 	bvid: string;
 	name: string;
 	upper_name: string;
+	cover?: string;
 	valid: boolean;
 	deleted_at?: string | null;
 	should_download: boolean;
