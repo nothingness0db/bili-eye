@@ -19,7 +19,6 @@ anyhow = { version = "1.0.103", features = ["backtrace"] }
 arc-swap = { version = "1.9.2", features = ["serde"] }
 async-stream = "0.3.6"
 async-tempfile = { version = "0.8.0", features = ["uuid"] }
-async-trait = "0.1.89"
 axum = { version = "0.8.9", features = ["macros", "ws"] }
 base64 = "0.22.1"
 built = { version = "0.8.1", features = ["git2", "chrono"] }
@@ -79,7 +78,6 @@ tokio = { version = "1.52.3", features = ["full"] }
 tokio-cron-scheduler = "0.15.1"
 tokio-stream = { version = "0.1.18", features = ["sync"] }
 tokio-util = { version = "0.7.18", features = ["io", "rt"] }
-toml = "1.1.2"
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["fs"] }
 tracing = "0.1.44"

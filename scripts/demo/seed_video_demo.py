@@ -21,6 +21,11 @@ from typing import Any, Iterable
 DEMO_PATH_PREFIX = "__bili_eye_demo__/"
 DEMO_BVID_PREFIX = "BVDEMO"
 DEMO_WATCH_LATER_ID = 990_040_001
+DEMO_OPERATOR_CONVERSATION_ID = 990_070_001
+DEMO_OPERATOR_TASK_ID = 990_071_001
+DEMO_OPERATOR_RUN_ID = 990_072_001
+DEMO_OPERATOR_APPROVAL_ID = 990_073_001
+DEMO_OPERATOR_ARTIFACT_ID = 990_074_001
 DEMO_NOW = datetime(2026, 12, 5, 9, 30, 0)
 
 STATUS_OK = 7
@@ -106,6 +111,218 @@ REQUIRED_SCHEMA = {
         "checked_at",
         "retry_at",
     },
+    "dynamic_source": {
+        "id",
+        "upper_id",
+        "upper_name",
+        "path",
+        "created_at",
+        "latest_dyn_at",
+        "sync_reply",
+        "enabled",
+    },
+    "dynamic": {
+        "id",
+        "video_bvid",
+        "source_id",
+        "dyn_type",
+        "content",
+        "pics",
+        "stat",
+        "pub_ts",
+        "download_status",
+        "path",
+        "valid",
+    },
+    "reply": {
+        "rpid",
+        "dynamic_id",
+        "parent_rpid",
+        "uname",
+        "avatar",
+        "content",
+        "images",
+        "ctime",
+        "download_status",
+        "valid",
+    },
+    "upper_stat": {
+        "id",
+        "upper_id",
+        "name",
+        "sign",
+        "face",
+        "fan_count",
+        "follow_count",
+        "video_count",
+        "dynamic_video_count",
+        "total_video_count",
+        "view_count",
+        "like_count",
+        "recorded_at",
+    },
+    "video_stat": {
+        "id",
+        "bvid",
+        "aid",
+        "upper_id",
+        "title",
+        "cover",
+        "pubtime",
+        "view_count",
+        "like_count",
+        "coin_count",
+        "favorite_count",
+        "share_count",
+        "reply_count",
+        "danmaku_count",
+        "recorded_at",
+    },
+    "elec_stat": {
+        "id",
+        "upper_id",
+        "show",
+        "state",
+        "total",
+        "upower_count_show",
+        "list_available",
+        "recorded_at",
+    },
+    "operator_conversation": {
+        "id",
+        "title",
+        "task_id",
+        "status",
+        "summary",
+        "context_json",
+        "created_at",
+        "updated_at",
+        "last_message_at",
+    },
+    "operator_message": {
+        "id",
+        "conversation_id",
+        "role",
+        "content",
+        "metadata_json",
+        "token_count",
+        "created_at",
+    },
+    "operator_task": {
+        "id",
+        "conversation_id",
+        "title",
+        "mode",
+        "status",
+        "goal",
+        "context_json",
+        "rules_json",
+        "plan_json",
+        "folder_id",
+        "folder_name",
+        "created_at",
+        "updated_at",
+        "last_run_at",
+    },
+    "operator_run": {
+        "id",
+        "task_id",
+        "status",
+        "phase",
+        "current",
+        "total",
+        "message",
+        "risk_state",
+        "cooldown_until",
+        "started_at",
+        "finished_at",
+        "created_at",
+    },
+    "operator_approval": {
+        "id",
+        "task_id",
+        "run_id",
+        "kind",
+        "status",
+        "summary",
+        "payload_json",
+        "decided_at",
+        "created_at",
+    },
+    "operator_candidate": {
+        "id",
+        "task_id",
+        "run_id",
+        "aid",
+        "bvid",
+        "title",
+        "upper_id",
+        "upper_name",
+        "action",
+        "selected",
+        "score",
+        "reason",
+        "evidence_json",
+        "source_url",
+        "created_at",
+    },
+    "operator_rule": {
+        "id",
+        "task_id",
+        "kind",
+        "value",
+        "source",
+        "active",
+        "created_at",
+        "updated_at",
+    },
+    "operator_favorite_change": {
+        "id",
+        "task_id",
+        "run_id",
+        "folder_id",
+        "bvid",
+        "action",
+        "status",
+        "before_json",
+        "after_json",
+        "idempotency_key",
+        "error",
+        "created_at",
+        "executed_at",
+    },
+    "operator_favorite_snapshot": {
+        "id",
+        "task_id",
+        "folder_id",
+        "bvid",
+        "action",
+        "payload_json",
+        "created_at",
+    },
+    "operator_usage": {
+        "id",
+        "conversation_id",
+        "task_id",
+        "run_id",
+        "provider",
+        "model",
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "cost_micros",
+        "created_at",
+    },
+    "operator_artifact": {
+        "id",
+        "task_id",
+        "run_id",
+        "kind",
+        "title",
+        "content_type",
+        "content",
+        "created_at",
+    },
 }
 
 
@@ -165,6 +382,7 @@ DEMO_SUBMISSIONS = (
 DEMO_FAVORITES = (
     DemoFavorite(990_020_101, "Watch With Coffee", "watch-with-coffee", True),
     DemoFavorite(990_020_102, "Reference Shelf", "reference-shelf", True),
+    DemoFavorite(990_020_103, "Operator Reference", "operator-reference", False),
 )
 
 DEMO_COLLECTIONS = (
@@ -184,8 +402,8 @@ DEMO_VIDEOS = (
     DemoVideo("BVDEMO000009", "Trying a smaller microphone rig", "submission", "paper-satellites", "failed", 23),
     DemoVideo("BVDEMO000010", "Arcade cabinet teardown", "submission", "quiet-arcade", "completed", 27),
     DemoVideo("BVDEMO000011", "Quiet Arcade season preview", "submission", "quiet-arcade", "waiting", 30),
-    DemoVideo("BVDEMO000012", "A slow walk through the market", "favorite", "watch-with-coffee", "waiting", 34),
-    DemoVideo("BVDEMO000013", "Deleted weekend recommendation", "favorite", "watch-with-coffee", "deleted", 38),
+    DemoVideo("BVDEMO000012", "冬季参考：雨夜市场慢行", "favorite", "watch-with-coffee", "waiting", 34),
+    DemoVideo("BVDEMO000013", "冬季参考：旧周末推荐（已删除）", "favorite", "watch-with-coffee", "deleted", 38),
     DemoVideo("BVDEMO000014", "Color reference: winter coast", "favorite", "reference-shelf", "completed", 42),
     DemoVideo("BVDEMO000015", "Reference download with one error", "favorite", "reference-shelf", "failed", 46),
     DemoVideo("BVDEMO000016", "Build note 01: the workbench", "collection", "build-notes", "skipped", 50),
@@ -639,6 +857,462 @@ def seed_videos(
     return ids
 
 
+def seed_operator_data(connection: sqlite3.Connection) -> None:
+    """Seed typed analytics and one fully recoverable Operator preview."""
+    now = DEMO_NOW.strftime("%Y-%m-%d %H:%M:%S")
+    older = demo_created_at(12)
+    demo_context = json.dumps(
+        {
+            "demo": True,
+            "pathname": "/videos",
+            "query": {"folder": "990020101"},
+            "selectedFolderId": 990_020_101,
+            "selectedFolderName": "Watch With Coffee",
+        },
+        ensure_ascii=False,
+    )
+    plan = {
+        "mode": "favorite_maintenance",
+        "title": "整理冬季参考素材",
+        "goal": "清理收藏夹中已经失效的冬季参考视频",
+        "favoriteAction": "remove",
+        "searchTerms": ["冬季", "参考"],
+        "keywords": ["冬季", "参考"],
+        "exclusions": ["mid:990010107"],
+        "folderId": 990_020_101,
+        "folderName": "Watch With Coffee",
+        "questions": [],
+        "toolRequests": [],
+    }
+    demo_videos = {
+        row["bvid"]: row
+        for row in connection.execute(
+            "SELECT * FROM video WHERE bvid IN (?, ?) ORDER BY bvid",
+            ("BVDEMO000012", "BVDEMO000013"),
+        ).fetchall()
+    }
+    if len(demo_videos) != 2:
+        raise SeedError("Operator demo requires BVDEMO000012 and BVDEMO000013")
+
+    for dynamic_id in ("demo-dyn-001", "demo-dyn-002", "demo-dyn-003", "demo-dyn-004"):
+        connection.execute("DELETE FROM reply WHERE dynamic_id = ?", (dynamic_id,))
+        connection.execute("DELETE FROM dynamic WHERE id = ?", (dynamic_id,))
+    connection.execute(
+        "DELETE FROM dynamic_source WHERE upper_id IN (?, ?, ?)",
+        (990_010_101, 990_010_102, 990_010_103),
+    )
+    for source_id, upper_id, upper_name, slug in (
+        (990_080_101, 990_010_101, "Orbit Lab", "orbit-lab"),
+        (990_080_102, 990_010_102, "Pixel Forge", "pixel-forge"),
+        (990_080_103, 990_010_103, "Night Transit", "night-transit"),
+    ):
+        connection.execute(
+            """
+            INSERT INTO dynamic_source (
+                id, upper_id, upper_name, path, created_at, latest_dyn_at, sync_reply, enabled
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, 0)
+            """,
+            (
+                source_id,
+                upper_id,
+                upper_name,
+                f"{DEMO_PATH_PREFIX}dynamic/{slug}",
+                older,
+                now,
+            ),
+        )
+    connection.executemany(
+        """
+        INSERT INTO dynamic (
+            id, video_bvid, source_id, dyn_type, content, pics, stat, pub_ts,
+            comment_type, comment_oid, location, raw, download_status, path, valid,
+            rescan_reply, reply_sync_state, reply_last_attempt_at, reply_synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 1, 0, NULL, ?, ?)
+        """,
+        (
+            (
+                "demo-dyn-001",
+                "BVDEMO000001",
+                990_080_101,
+                "DYNAMIC_TYPE_AV",
+                "冬季桌面观测站搭建记录，包含配置清单和夜景测试。",
+                "[]",
+                json.dumps({"comment": {"count": 12}, "like": {"count": 84}, "forward": {"count": 5}}),
+                demo_created_at(4),
+                "990050001",
+                "上海",
+                "{}",
+                STATUS_COMPLETED,
+                f"{DEMO_PATH_PREFIX}dynamic/orbit-lab/demo-dyn-001",
+                now,
+                now,
+            ),
+            (
+                "demo-dyn-002",
+                "BVDEMO000004",
+                990_080_102,
+                "DYNAMIC_TYPE_AV",
+                "雨天街景调色参考，冬季低照度素材。",
+                "[]",
+                json.dumps({"comment": {"count": 9}, "like": {"count": 61}, "forward": {"count": 3}}),
+                demo_created_at(8),
+                "990050004",
+                "杭州",
+                "{}",
+                STATUS_COMPLETED,
+                f"{DEMO_PATH_PREFIX}dynamic/pixel-forge/demo-dyn-002",
+                now,
+                now,
+            ),
+            (
+                "demo-dyn-003",
+                None,
+                990_080_103,
+                "DYNAMIC_TYPE_DRAW",
+                "本周排期调整，夜行交通素材延后发布。",
+                json.dumps(["https://example.invalid/demo-night.webp"]),
+                json.dumps({"comment": {"count": 4}, "like": {"count": 33}, "forward": {"count": 1}}),
+                demo_created_at(18),
+                "990050099",
+                "北京",
+                "{}",
+                STATUS_COMPLETED,
+                f"{DEMO_PATH_PREFIX}dynamic/night-transit/demo-dyn-003",
+                now,
+                now,
+            ),
+            (
+                "demo-dyn-004",
+                "BVDEMO000014",
+                990_080_102,
+                "DYNAMIC_TYPE_AV",
+                "冬季海岸配色参考，适合作为收藏夹整理样例。",
+                "[]",
+                json.dumps({"comment": {"count": 18}, "like": {"count": 140}, "forward": {"count": 7}}),
+                demo_created_at(26),
+                "990050014",
+                "青岛",
+                "{}",
+                STATUS_COMPLETED,
+                f"{DEMO_PATH_PREFIX}dynamic/pixel-forge/demo-dyn-004",
+                now,
+                now,
+            ),
+        ),
+    )
+    connection.executemany(
+        """
+        INSERT OR REPLACE INTO reply (
+            rpid, dynamic_id, parent_rpid, uname, avatar, content, images, ctime,
+            raw, download_status, valid
+        ) VALUES (?, ?, NULL, ?, '', ?, '[]', ?, '{}', ?, 1)
+        """,
+        (
+            (990_090_001, "demo-dyn-001", "Lens Notes", "想看完整配置表", demo_created_at(3), STATUS_COMPLETED),
+            (990_090_002, "demo-dyn-002", "Rain Map", "低照度对比很明显", demo_created_at(7), STATUS_COMPLETED),
+            (990_090_003, "demo-dyn-004", "Shelf Watch", "冬季海岸那组值得留", demo_created_at(20), STATUS_COMPLETED),
+        ),
+    )
+
+    connection.execute("DELETE FROM upper_stat WHERE upper_id BETWEEN 990010101 AND 990010103")
+    connection.executemany(
+        """
+        INSERT INTO upper_stat (
+            id, upper_id, name, sign, face, fan_count, follow_count, video_count,
+            dynamic_video_count, total_video_count, view_count, like_count, recorded_at
+        ) VALUES (?, ?, ?, ?, '', ?, 0, ?, 0, ?, ?, ?, ?)
+        """,
+        (
+            (990_091_001, 990_010_101, "Orbit Lab", "夜间观测", 12_400, 24, 24, 1_080_000, 42_000, now),
+            (990_091_002, 990_010_102, "Pixel Forge", "调色与合成", 22_800, 38, 38, 2_430_000, 91_000, now),
+            (990_091_003, 990_010_103, "Night Transit", "城市交通影像", 8_600, 19, 19, 762_000, 31_500, older),
+        ),
+    )
+    connection.execute("DELETE FROM video_stat WHERE id BETWEEN 990092001 AND 990092024")
+    video_rows = connection.execute(
+        "SELECT * FROM video WHERE bvid LIKE ? ORDER BY bvid",
+        (f"{DEMO_BVID_PREFIX}%",),
+    ).fetchall()
+    video_stats = []
+    for index, video in enumerate(video_rows, start=1):
+        video_stats.append(
+            (
+                990_092_000 + index,
+                video["bvid"],
+                990_050_000 + index,
+                video["upper_id"],
+                video["name"],
+                video["cover"],
+                video["pubtime"],
+                10_000 + index * 831,
+                500 + index * 37,
+                120 + index * 9,
+                80 + index * 7,
+                20 + index,
+                10 + index,
+                30 + index * 2,
+                now,
+            )
+        )
+    connection.executemany(
+        """
+        INSERT INTO video_stat (
+            id, bvid, aid, upper_id, title, cover, pubtime, view_count, like_count,
+            coin_count, favorite_count, share_count, reply_count, danmaku_count, recorded_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        video_stats,
+    )
+    connection.execute("DELETE FROM elec_stat WHERE upper_id BETWEEN 990010101 AND 990010103")
+    connection.executemany(
+        """
+        INSERT INTO elec_stat (
+            id, upper_id, show, state, total, upower_count_show, list_available, recorded_at
+        ) VALUES (?, ?, 1, 1, ?, 1, ?, ?)
+        """,
+        (
+            (990_093_001, 990_010_101, 240, 1, now),
+            (990_093_002, 990_010_102, 580, 1, now),
+            (990_093_003, 990_010_103, None, 0, older),
+        ),
+    )
+
+    connection.execute(
+        "DELETE FROM operator_message WHERE conversation_id = ?",
+        (DEMO_OPERATOR_CONVERSATION_ID,),
+    )
+    for table in (
+        "operator_candidate",
+        "operator_rule",
+        "operator_approval",
+        "operator_artifact",
+        "operator_usage",
+        "operator_run",
+    ):
+        connection.execute(f"DELETE FROM {table} WHERE task_id = ?", (DEMO_OPERATOR_TASK_ID,))
+    connection.execute("DELETE FROM operator_task WHERE id = ?", (DEMO_OPERATOR_TASK_ID,))
+    connection.execute(
+        "DELETE FROM operator_conversation WHERE id = ?",
+        (DEMO_OPERATOR_CONVERSATION_ID,),
+    )
+    connection.execute(
+        """
+        INSERT INTO operator_conversation (
+            id, title, task_id, status, summary, context_json, created_at, updated_at, last_message_at
+        ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)
+        """,
+        (
+            DEMO_OPERATOR_CONVERSATION_ID,
+            "整理冬季参考素材",
+            DEMO_OPERATOR_TASK_ID,
+            "已生成候选预览，等待人工确认。",
+            demo_context,
+            older,
+            now,
+            now,
+        ),
+    )
+    connection.execute(
+        """
+        INSERT INTO operator_task (
+            id, conversation_id, title, mode, status, goal, context_json, rules_json,
+            plan_json, folder_id, folder_name, created_at, updated_at, last_run_at
+        ) VALUES (?, ?, ?, 'favorite_maintenance', 'waiting_for_approval', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            DEMO_OPERATOR_TASK_ID,
+            DEMO_OPERATOR_CONVERSATION_ID,
+            "整理冬季参考素材",
+            plan["goal"],
+            demo_context,
+            json.dumps(
+                {
+                    "folderId": 990_020_101,
+                    "folderName": "Watch With Coffee",
+                    "action": "remove",
+                    "keywords": ["冬季", "参考"],
+                    "exclusions": ["mid:990010107"],
+                },
+                ensure_ascii=False,
+            ),
+            json.dumps(plan, ensure_ascii=False),
+            990_020_101,
+            "Watch With Coffee",
+            older,
+            now,
+            now,
+        ),
+    )
+    connection.executemany(
+        """
+        INSERT INTO operator_message (
+            id, conversation_id, role, content, metadata_json, token_count, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            (
+                990_076_001,
+                DEMO_OPERATOR_CONVERSATION_ID,
+                "user",
+                "清理 990020101 收藏夹里已经失效的冬季参考视频，不要动 Quiet Arcade。",
+                demo_context,
+                34,
+                older,
+            ),
+            (
+                990_076_002,
+                DEMO_OPERATOR_CONVERSATION_ID,
+                "assistant",
+                "已生成收藏维护计划。规则：冬季、参考；排除：mid:990010107。下一步运行候选预览，写入前还会要求人工确认。",
+                json.dumps({"plan": plan, "provider": "eta-fixture", "model": "deterministic-demo"}),
+                63,
+                now,
+            ),
+        ),
+    )
+    connection.execute(
+        """
+        INSERT INTO operator_run (
+            id, task_id, status, phase, current, total, message, risk_state,
+            cooldown_until, started_at, finished_at, created_at
+        ) VALUES (?, ?, 'waiting_for_approval', 'preview_ready', 2, 2, ?, 'clear', NULL, ?, ?, ?)
+        """,
+        (
+            DEMO_OPERATOR_RUN_ID,
+            DEMO_OPERATOR_TASK_ID,
+            "候选预览已生成，等待人工确认",
+            now,
+            now,
+            now,
+        ),
+    )
+    for kind, value in (
+        ("folder", "990020101"),
+        ("action", "remove"),
+        ("keyword", "冬季"),
+        ("keyword", "参考"),
+        ("exclusion", "mid:990010107"),
+    ):
+        connection.execute(
+            """
+            INSERT INTO operator_rule (
+                task_id, kind, value, source, active, created_at, updated_at
+            ) VALUES (?, ?, ?, 'demo_fixture', 1, ?, ?)
+            """,
+            (DEMO_OPERATOR_TASK_ID, kind, value, older, now),
+        )
+    for index, bvid in enumerate(("BVDEMO000012", "BVDEMO000013"), start=1):
+        video = demo_videos[bvid]
+        aid = next(item[2] for item in video_stats if item[1] == bvid)
+        evidence = {
+            "frames": [
+                {"label": "片头", "url": f"/operator-demo/{bvid.lower()}-1.webp"},
+                {"label": "中段", "url": f"/operator-demo/{bvid.lower()}-2.webp"},
+                {"label": "尾段", "url": f"/operator-demo/{bvid.lower()}-3.webp"},
+            ],
+            "cover": video["cover"],
+            "ruleHits": 2 if index == 1 else 1,
+            "liveFrameStatus": "local_fixture",
+        }
+        connection.execute(
+            """
+            INSERT INTO operator_candidate (
+                id, task_id, run_id, aid, bvid, title, upper_id, upper_name,
+                action, selected, score, reason, evidence_json, source_url, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'remove', 1, ?, ?, ?, ?, ?)
+            """,
+            (
+                990_075_000 + index,
+                DEMO_OPERATOR_TASK_ID,
+                DEMO_OPERATOR_RUN_ID,
+                aid,
+                bvid,
+                video["name"],
+                video["upper_id"],
+                video["upper_name"],
+                0.92 if index == 1 else 0.74,
+                f"命中 {2 if index == 1 else 1} 个已确认关键词；UP {video['upper_name']} 仅作为上传者元数据。",
+                json.dumps(evidence, ensure_ascii=False),
+                f"https://www.bilibili.com/video/{bvid}",
+                now,
+            ),
+        )
+    connection.execute(
+        """
+        INSERT INTO operator_approval (
+            id, task_id, run_id, kind, status, summary, payload_json, decided_at, created_at
+        ) VALUES (?, ?, ?, 'favorite_batch', 'pending', ?, ?, NULL, ?)
+        """,
+        (
+            DEMO_OPERATOR_APPROVAL_ID,
+            DEMO_OPERATOR_TASK_ID,
+            DEMO_OPERATOR_RUN_ID,
+            "2 个候选，动作 remove，目标收藏夹 Watch With Coffee。确认后仍需单独点击执行。",
+            json.dumps(
+                {
+                    "folderId": 990_020_101,
+                    "action": "remove",
+                    "candidateCount": 2,
+                    "batchSize": 5,
+                }
+            ),
+            now,
+        ),
+    )
+    connection.execute(
+        """
+        INSERT INTO operator_usage (
+            id, conversation_id, task_id, run_id, provider, model,
+            prompt_tokens, completion_tokens, total_tokens, cost_micros, created_at
+        ) VALUES (?, ?, ?, ?, 'eta-fixture', 'deterministic-demo', 126, 48, 174, 0, ?)
+        """,
+        (
+            990_077_001,
+            DEMO_OPERATOR_CONVERSATION_ID,
+            DEMO_OPERATOR_TASK_ID,
+            DEMO_OPERATOR_RUN_ID,
+            now,
+        ),
+    )
+    artifact_content = {
+        "plan": plan,
+        "tools": [
+            {
+                "tool": "videos",
+                "coverage": {"rowCount": 2, "truncated": False},
+                "rows": [
+                    {
+                        "bvid": bvid,
+                        "title": demo_videos[bvid]["name"],
+                        "valid": bool(demo_videos[bvid]["valid"]),
+                        "deletedAt": demo_videos[bvid]["deleted_at"],
+                    }
+                    for bvid in ("BVDEMO000012", "BVDEMO000013")
+                ],
+            },
+            {
+                "tool": "upper_stats",
+                "coverage": {"rowCount": 2, "truncated": False},
+                "aggregates": {"comparison": [{"upperId": 990_010_101, "fanDelta": 320}]},
+            },
+        ],
+    }
+    connection.execute(
+        """
+        INSERT INTO operator_artifact (
+            id, task_id, run_id, kind, title, content_type, content, created_at
+        ) VALUES (?, ?, ?, 'analysis', 'Operator 分析结果', 'application/json', ?, ?)
+        """,
+        (
+            DEMO_OPERATOR_ARTIFACT_ID,
+            DEMO_OPERATOR_TASK_ID,
+            DEMO_OPERATOR_RUN_ID,
+            json.dumps(artifact_content, ensure_ascii=False),
+            now,
+        ),
+    )
+
+
 def seed_database(connection: sqlite3.Connection) -> None:
     validate_schema(connection)
     with connection:
@@ -654,6 +1328,7 @@ def seed_database(connection: sqlite3.Connection) -> None:
             watch_later_ids["watch-later"],
             {source.slug: source for source in DEMO_SUBMISSIONS},
         )
+        seed_operator_data(connection)
 
 
 def clean_database(connection: sqlite3.Connection) -> dict[str, int]:
@@ -662,6 +1337,38 @@ def clean_database(connection: sqlite3.Connection) -> dict[str, int]:
     bvid_pattern = f"{DEMO_BVID_PREFIX}%"
     counts: dict[str, int] = {}
     with connection:
+        cursor = connection.execute(
+            "DELETE FROM operator_message WHERE conversation_id = ?",
+            (DEMO_OPERATOR_CONVERSATION_ID,),
+        )
+        counts["operator_message"] = cursor.rowcount
+        for table in (
+            "operator_candidate",
+            "operator_rule",
+            "operator_approval",
+            "operator_artifact",
+            "operator_usage",
+            "operator_run",
+        ):
+            cursor = connection.execute(f"DELETE FROM {table} WHERE task_id = ?", (DEMO_OPERATOR_TASK_ID,))
+            counts[table] = cursor.rowcount
+        cursor = connection.execute("DELETE FROM operator_task WHERE id = ?", (DEMO_OPERATOR_TASK_ID,))
+        counts["operator_task"] = cursor.rowcount
+        cursor = connection.execute(
+            "DELETE FROM operator_conversation WHERE id = ?",
+            (DEMO_OPERATOR_CONVERSATION_ID,),
+        )
+        counts["operator_conversation"] = cursor.rowcount
+        for dynamic_id in ("demo-dyn-001", "demo-dyn-002", "demo-dyn-003", "demo-dyn-004"):
+            connection.execute("DELETE FROM reply WHERE dynamic_id = ?", (dynamic_id,))
+            connection.execute("DELETE FROM dynamic WHERE id = ?", (dynamic_id,))
+        connection.execute(
+            "DELETE FROM dynamic_source WHERE upper_id IN (?, ?, ?)",
+            (990_010_101, 990_010_102, 990_010_103),
+        )
+        connection.execute("DELETE FROM upper_stat WHERE upper_id BETWEEN 990010101 AND 990010103")
+        connection.execute("DELETE FROM video_stat WHERE id BETWEEN 990092001 AND 990092024")
+        connection.execute("DELETE FROM elec_stat WHERE upper_id BETWEEN 990010101 AND 990010103")
         if fetch_one(
             connection,
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'page'",
@@ -701,6 +1408,13 @@ def report_seed(connection: sqlite3.Connection) -> None:
     hidden_count = connection.execute(
         "SELECT COUNT(*) FROM submission WHERE path LIKE ? AND hidden = 1", (f"{DEMO_PATH_PREFIX}%",)
     ).fetchone()[0]
+    operator_candidate_count = connection.execute(
+        "SELECT COUNT(*) FROM operator_candidate WHERE task_id = ?",
+        (DEMO_OPERATOR_TASK_ID,),
+    ).fetchone()[0]
+    operator_dynamic_count = connection.execute(
+        "SELECT COUNT(*) FROM dynamic WHERE id LIKE 'demo-dyn-%'"
+    ).fetchone()[0]
     state_rows = connection.execute(
         """
         SELECT
@@ -721,7 +1435,8 @@ def report_seed(connection: sqlite3.Connection) -> None:
         "Seeded demo data: "
         f"submissions={submission_count} (hidden={hidden_count}), "
         f"favorites={favorite_count}, collections={collection_count}, "
-        f"watch_later={watch_later_count}, videos={video_count}; {states}"
+        f"watch_later={watch_later_count}, videos={video_count}, "
+        f"operator_candidates={operator_candidate_count}, dynamics={operator_dynamic_count}; {states}"
     )
 
 

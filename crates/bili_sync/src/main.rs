@@ -10,6 +10,7 @@ mod downloader;
 mod elec_stats;
 mod error;
 mod notifier;
+mod operator;
 mod task;
 mod utils;
 mod video_stats;

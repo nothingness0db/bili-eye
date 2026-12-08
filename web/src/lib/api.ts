@@ -10,6 +10,7 @@ import type {
 	DynamicSourceDetail,
 	DynamicStatsResponse,
 	ElecStatsResponse,
+	FavoriteFolder,
 	FavoritesResponse,
 	FullSyncVideoSourceRequest,
 	FullSyncVideoSourceResponse,
@@ -21,6 +22,13 @@ import type {
 	InsertFavoriteRequest,
 	InsertSubmissionRequest,
 	Notifier,
+	OperatorBootstrap,
+	OperatorConversationDetail,
+	OperatorConversationSummary,
+	OperatorSearchPage,
+	OperatorSearchRequest,
+	OperatorSearchUser,
+	OperatorSearchVideo,
 	QrcodePollResponse as PollQrcodeResponse,
 	ResetFilteredVideosResponse,
 	ResetFilteredVideoStatusRequest,
@@ -423,6 +431,87 @@ class ApiClient {
 		return this.get<TaskBoardResponse>('/task-board');
 	}
 
+	async getOperatorBootstrap(): Promise<ApiResponse<OperatorBootstrap>> {
+		return this.get<OperatorBootstrap>('/operator/bootstrap');
+	}
+
+	async createOperatorConversation(request: {
+		title?: string;
+		context?: Record<string, unknown>;
+	}): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>('/operator/conversations', request);
+	}
+
+	async searchOperatorConversations(
+		query: string
+	): Promise<ApiResponse<OperatorConversationSummary[]>> {
+		return this.get<OperatorConversationSummary[]>('/operator/conversations', { q: query });
+	}
+
+	async getOperatorConversation(id: number): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.get<OperatorConversationDetail>(`/operator/conversations/${id}`);
+	}
+
+	async sendOperatorMessage(
+		id: number,
+		request: { content: string; context?: Record<string, unknown> }
+	): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/conversations/${id}/messages`, request);
+	}
+
+	async compactOperatorConversation(id: number): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/conversations/${id}/compact`, {});
+	}
+
+	async selectOperatorCandidates(
+		taskId: number,
+		selectedIds: number[]
+	): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.put<OperatorConversationDetail>(`/operator/tasks/${taskId}/candidates`, {
+			selectedIds
+		});
+	}
+
+	async runOperatorTask(taskId: number): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/tasks/${taskId}/run`);
+	}
+
+	async executeOperatorTask(taskId: number): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/tasks/${taskId}/execute`);
+	}
+
+	async decideOperatorApproval(
+		approvalId: number,
+		approved: boolean
+	): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/approvals/${approvalId}/decision`, {
+			approved
+		});
+	}
+
+	async getOperatorFavoriteFolders(): Promise<ApiResponse<FavoriteFolder[]>> {
+		return this.get<FavoriteFolder[]>('/operator/favorites/folders');
+	}
+
+	async createOperatorFavoriteFolder(
+		name: string,
+		privacy = 0
+	): Promise<ApiResponse<FavoriteFolder>> {
+		return this.post<FavoriteFolder>('/operator/favorites/folders', { name, privacy });
+	}
+
+	async searchOperatorUsers(
+		request: OperatorSearchRequest
+	): Promise<ApiResponse<OperatorSearchPage<OperatorSearchUser>>> {
+		return this.post<OperatorSearchPage<OperatorSearchUser>>('/operator/search/users', request);
+	}
+
+	async searchOperatorVideos(
+		request: OperatorSearchRequest
+	): Promise<ApiResponse<OperatorSearchPage<OperatorSearchVideo>>> {
+		return this.post<OperatorSearchPage<OperatorSearchVideo>>('/operator/search/videos', request);
+	}
+
 	async triggerDownloadTask(): Promise<ApiResponse<boolean>> {
 		return this.post<boolean>('/task/download');
 	}
@@ -511,6 +600,27 @@ const api = {
 	updateConfig: (config: Config) => apiClient.updateConfig(config),
 	getDashboard: () => apiClient.getDashboard(),
 	getTaskBoard: () => apiClient.getTaskBoard(),
+	getOperatorBootstrap: () => apiClient.getOperatorBootstrap(),
+	createOperatorConversation: (request: { title?: string; context?: Record<string, unknown> }) =>
+		apiClient.createOperatorConversation(request),
+	searchOperatorConversations: (query: string) => apiClient.searchOperatorConversations(query),
+	getOperatorConversation: (id: number) => apiClient.getOperatorConversation(id),
+	sendOperatorMessage: (
+		id: number,
+		request: { content: string; context?: Record<string, unknown> }
+	) => apiClient.sendOperatorMessage(id, request),
+	compactOperatorConversation: (id: number) => apiClient.compactOperatorConversation(id),
+	selectOperatorCandidates: (taskId: number, selectedIds: number[]) =>
+		apiClient.selectOperatorCandidates(taskId, selectedIds),
+	runOperatorTask: (taskId: number) => apiClient.runOperatorTask(taskId),
+	executeOperatorTask: (taskId: number) => apiClient.executeOperatorTask(taskId),
+	decideOperatorApproval: (approvalId: number, approved: boolean) =>
+		apiClient.decideOperatorApproval(approvalId, approved),
+	getOperatorFavoriteFolders: () => apiClient.getOperatorFavoriteFolders(),
+	createOperatorFavoriteFolder: (name: string, privacy = 0) =>
+		apiClient.createOperatorFavoriteFolder(name, privacy),
+	searchOperatorUsers: (request: OperatorSearchRequest) => apiClient.searchOperatorUsers(request),
+	searchOperatorVideos: (request: OperatorSearchRequest) => apiClient.searchOperatorVideos(request),
 	triggerDownloadTask: () => apiClient.triggerDownloadTask(),
 	generateQrcode: () => apiClient.generateQrcode(),
 	pollQrcode: (qrcodeKey: string) => apiClient.pollQrcode(qrcodeKey),

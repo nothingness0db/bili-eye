@@ -687,3 +687,182 @@ export type QrcodePollResponse =
 			status: 'expired';
 			message: string;
 	  };
+
+export interface OperatorSidecarStatus {
+	available: boolean;
+	provider: string | null;
+	model: string | null;
+	source: string | null;
+	reason: string | null;
+	chatOpsExposedByAgentd: boolean;
+}
+
+export interface OperatorToolDescriptor {
+	name: string;
+	description: string;
+}
+
+export interface OperatorConversationSummary {
+	id: number;
+	title: string;
+	status: string;
+	summary: string;
+	taskId: number | null;
+	updatedAt: string;
+	lastMessageAt: string;
+}
+
+export interface OperatorTaskSummary {
+	id: number;
+	conversationId: number | null;
+	title: string;
+	mode: string;
+	status: string;
+	goal: string;
+	folderId: number | null;
+	folderName: string | null;
+	updatedAt: string;
+	lastRunAt: string | null;
+}
+
+export interface OperatorBootstrap {
+	sidecar: OperatorSidecarStatus;
+	conversations: OperatorConversationSummary[];
+	tasks: OperatorTaskSummary[];
+	pendingApprovals: number;
+	tools: OperatorToolDescriptor[];
+	riskCooldownSeconds: number;
+}
+
+export interface OperatorMessage {
+	id: number;
+	role: 'user' | 'assistant' | 'system';
+	content: string;
+	metadata: Record<string, unknown> | null;
+	createdAt: string;
+}
+
+export interface OperatorRun {
+	id: number;
+	status: string;
+	phase: string;
+	current: number;
+	total: number;
+	message: string;
+	riskState: string;
+	cooldownUntil: string | null;
+	startedAt: string;
+	finishedAt: string | null;
+}
+
+export interface OperatorRule {
+	id: number;
+	kind: string;
+	value: string;
+	source: string;
+	active: boolean;
+}
+
+export interface OperatorFrameEvidence {
+	label?: string;
+	url?: string;
+}
+
+export interface OperatorCandidate {
+	id: number;
+	aid: number | null;
+	bvid: string;
+	title: string;
+	upperId: number;
+	upperName: string;
+	action: 'add' | 'remove';
+	selected: boolean;
+	score: number;
+	reason: string;
+	evidence: {
+		frames?: OperatorFrameEvidence[];
+		cover?: string;
+		ruleHits?: number;
+		liveFrameStatus?: string;
+	};
+	sourceUrl: string;
+}
+
+export interface OperatorApproval {
+	id: number;
+	taskId: number;
+	runId: number | null;
+	kind: string;
+	status: string;
+	summary: string;
+	payload: Record<string, unknown>;
+	decidedAt: string | null;
+	createdAt: string;
+}
+
+export interface OperatorArtifact {
+	id: number;
+	kind: string;
+	title: string;
+	contentType: string;
+	content: unknown;
+	createdAt: string;
+}
+
+export interface OperatorConversationDetail {
+	conversation: OperatorConversationSummary;
+	messages: OperatorMessage[];
+	task: OperatorTaskSummary | null;
+	plan: Record<string, unknown> | null;
+	rules: OperatorRule[];
+	runs: OperatorRun[];
+	candidates: OperatorCandidate[];
+	approvals: OperatorApproval[];
+	artifacts: OperatorArtifact[];
+	sidecar: OperatorSidecarStatus;
+	riskCooldownSeconds: number;
+}
+
+export interface FavoriteFolder {
+	id: number;
+	name: string;
+	mediaCount: number;
+	privacy: number;
+	cover: string;
+}
+
+export interface OperatorSearchRequest {
+	keyword: string;
+	page?: number;
+	pageSize?: number;
+}
+
+export interface OperatorSearchPage<T> {
+	page: number;
+	pageSize: number;
+	total: number;
+	items: T[];
+}
+
+export interface OperatorSearchUser {
+	mid: number;
+	uname: string;
+	face: string;
+	sign: string;
+	fans: number;
+	videos: number;
+	official: string;
+}
+
+export interface OperatorSearchVideo {
+	bvid: string;
+	title: string;
+	author: string;
+	mid: number;
+	description: string;
+	cover: string;
+	duration: string;
+	play: number;
+	pubdate: number;
+	tags: string[];
+}

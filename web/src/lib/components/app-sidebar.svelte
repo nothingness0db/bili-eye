@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import EyeIcon from '@lucide/svelte/icons/eye';
 	import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
+	import BotIcon from '@lucide/svelte/icons/bot';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
 	import FilePlayIcon from '@lucide/svelte/icons/file-play';
 	import FoldersIcon from '@lucide/svelte/icons/folders';
@@ -40,6 +41,11 @@
 						title: '日志',
 						icon: SquareTerminalIcon,
 						href: '/logs'
+					},
+					{
+						title: '智能维护',
+						icon: BotIcon,
+						href: '/operator'
 					}
 				]
 			},

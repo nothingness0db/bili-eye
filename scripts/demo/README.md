@@ -10,10 +10,12 @@ scheduling, and serves only Vite on the LAN/Tailscale interface.
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 -Restart
 ```
 
-The command seeds or refreshes 7 submission sources (one hidden), 2 favorites, 2
-collections, watch later, and 24 videos across complete, waiting, failed, skipped,
-invalid, and deleted states. It reuses 12345/5173 when free and chooses the next free
-ports when occupied.
+The command seeds or refreshes 7 submission sources (one hidden), 3 favorites, 2
+collections, watch later, 24 videos, dynamic sources, dynamics, comments, UP/video/electric
+statistics, one Operator task preview, two candidates, an approval, and result artifacts.
+It reuses 12345/5173 when free and chooses the next free ports when occupied. The
+`BILI_EYE_OPERATOR_DEMO=1` sidecar fixture makes writes simulated and never contacts
+Bilibili.
 
 ## Seed or clean
 

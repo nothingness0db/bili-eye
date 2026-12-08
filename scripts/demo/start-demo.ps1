@@ -68,7 +68,18 @@ New-Item -ItemType Directory -Force $ConfigDir | Out-Null
 $ApiPort = Find-FreePort $ApiPort
 $WebPort = Find-FreePort $WebPort
 
-if (-not (Test-Path $Database)) {
+$databaseConfigured = $false
+if (Test-Path $Database) {
+    try {
+        $configRows = (& sqlite3 $Database "SELECT COUNT(*) FROM config;" 2>$null)
+        $databaseConfigured = ($configRows -eq "1")
+    }
+    catch {
+        $databaseConfigured = $false
+    }
+}
+
+if (-not $databaseConfigured) {
     $bootstrapLog = Join-Path $Runtime "backend-bootstrap.out.log"
     $bootstrapError = Join-Path $Runtime "backend-bootstrap.err.log"
     $bootstrap = Start-Process `
@@ -81,11 +92,23 @@ if (-not (Test-Path $Database)) {
         -PassThru
 
     $deadline = (Get-Date).AddSeconds(30)
-    while (-not (Test-Path $Database) -and (Get-Date) -lt $deadline) {
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path $Database) {
+            try {
+                $configRows = (& sqlite3 $Database "SELECT COUNT(*) FROM config;" 2>$null)
+                if ($configRows -eq "1") {
+                    $databaseConfigured = $true
+                    break
+                }
+            }
+            catch {
+                # Migration may still be creating tables.
+            }
+        }
         Start-Sleep -Milliseconds 250
     }
     Stop-Process -Id $bootstrap.Id -Force -ErrorAction SilentlyContinue
-    if (-not (Test-Path $Database)) {
+    if (-not $databaseConfigured) {
         throw "The database migration did not complete. Check $bootstrapError"
     }
 }
@@ -111,6 +134,7 @@ $env:HTTP_PROXY = "http://127.0.0.1:9"
 $env:HTTPS_PROXY = "http://127.0.0.1:9"
 $env:ALL_PROXY = "http://127.0.0.1:9"
 $env:NO_PROXY = "127.0.0.1,localhost"
+$env:BILI_EYE_OPERATOR_DEMO = "1"
 
 $backendLog = Join-Path $Runtime "backend.out.log"
 $backendError = Join-Path $Runtime "backend.err.log"

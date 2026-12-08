@@ -7,7 +7,7 @@ use arc_swap::ArcSwapOption;
 use bili_sync_entity::upper_vec::Upper;
 use chrono::serde::ts_seconds;
 use chrono::{DateTime, Utc};
-pub use client::{BiliClient, Client};
+pub use client::{BiliClient, BiliOperation, Client, MAX_FAVORITE_WRITE_BATCH};
 pub use collection::{Collection, CollectionInfo, CollectionItem, CollectionType};
 pub use credential::{Credential, PollStatus, Qrcode};
 pub use danmaku::DanmakuOption;
@@ -16,6 +16,10 @@ pub use error::BiliError;
 pub use favorite_list::FavoriteList;
 pub use me::Me;
 use once_cell::sync::Lazy;
+pub use operator::{
+    FavoriteFolder, FavoriteResource, FavoriteWriteAction, OperatorVideoDetail, SearchPage, SearchUser, SearchVideo,
+    frame_path,
+};
 pub use reply::{Reply, ReplyInfo, ReplySyncState};
 use reqwest::{RequestBuilder, StatusCode};
 pub use submission::Submission;
@@ -32,6 +36,7 @@ mod dynamic;
 mod error;
 mod favorite_list;
 mod me;
+mod operator;
 mod reply;
 mod submission;
 mod subtitle;

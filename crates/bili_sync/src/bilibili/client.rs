@@ -1,14 +1,16 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use chrono::Utc;
 use leaky_bucket::RateLimiter;
 use parking_lot::Once;
 use reqwest::{Method, header};
 use ua_generator::ua;
 
-use crate::bilibili::Credential;
 use crate::bilibili::credential::WbiImg;
+use crate::bilibili::{BiliError, Credential};
 use crate::config::{RateLimit, VersionedCache};
 
 // 一个对 reqwest::Client 的简单封装，用于 Bilibili 请求
@@ -76,6 +78,8 @@ enum Limiter {
 pub struct BiliClient {
     pub client: Client,
     limiter: Limiter,
+    operation_limiters: Arc<OperationLimiters>,
+    risk_control: RiskControl,
 }
 
 impl BiliClient {
@@ -98,7 +102,12 @@ impl BiliClient {
             })
             .expect("failed to create rate limiter"),
         );
-        Self { client, limiter }
+        Self {
+            client,
+            limiter,
+            operation_limiters: Arc::new(OperationLimiters::new()),
+            risk_control: RiskControl::default(),
+        }
     }
 
     /// 获取当前 BiliClient 的快照，快照中的限流器固定不变
@@ -110,6 +119,8 @@ impl BiliClient {
         Ok(Self {
             client: self.client.clone(),
             limiter: Limiter::Snapshot(inner.snapshot()),
+            operation_limiters: self.operation_limiters.clone(),
+            risk_control: self.risk_control.clone(),
         })
     }
 
@@ -130,6 +141,42 @@ impl BiliClient {
         self.client.request(method, url, Some(credential))
     }
 
+    /// 同时获取通用预算和操作预算；clone / snapshot 共享同一组预算。
+    pub async fn request_for(
+        &self,
+        operation: BiliOperation,
+        method: Method,
+        url: &str,
+        credential: &Credential,
+    ) -> Result<reqwest::RequestBuilder> {
+        self.ensure_not_cooling_down()?;
+        self.operation_limiters.acquire(operation).await;
+        self.operation_limiters.acquire(BiliOperation::General).await;
+        self.ensure_not_cooling_down()?;
+        Ok(self.client.request(method, url, Some(credential)))
+    }
+
+    pub fn note_risk_error(&self, error: &anyhow::Error) {
+        if error
+            .downcast_ref::<BiliError>()
+            .is_some_and(BiliError::is_risk_control_related)
+        {
+            self.risk_control.trip();
+        }
+    }
+
+    pub fn risk_cooldown_seconds(&self) -> u64 {
+        self.risk_control.remaining_seconds()
+    }
+
+    fn ensure_not_cooling_down(&self) -> Result<()> {
+        let remaining = self.risk_control.remaining_seconds();
+        if remaining > 0 {
+            bail!(BiliError::RiskControlCooldown(remaining));
+        }
+        Ok(())
+    }
+
     /// 检查并刷新 Credential，不需要刷新返回 Ok(None)，需要刷新返回 Ok(Some(new_credential))
     pub async fn check_refresh(&self, credential: &Credential) -> Result<Option<Credential>> {
         if !credential.need_refresh(&self.client).await? {
@@ -145,5 +192,112 @@ impl BiliClient {
 
     pub fn inner_client(&self) -> &reqwest::Client {
         &self.client.0
+    }
+}
+
+pub const SEARCH_INTERVAL_MS: u64 = 800;
+pub const DETAIL_INTERVAL_MS: u64 = 600;
+pub const FRAME_INTERVAL_MS: u64 = 1_000;
+pub const FAVORITE_READ_INTERVAL_MS: u64 = 500;
+pub const FAVORITE_WRITE_INTERVAL_MS: u64 = 1_000;
+pub const RISK_CONTROL_COOLDOWN_SECONDS: i64 = 10 * 60;
+pub const MAX_FAVORITE_WRITE_BATCH: usize = 5;
+
+const _: () = {
+    assert!(SEARCH_INTERVAL_MS >= 800);
+    assert!(DETAIL_INTERVAL_MS >= 600);
+    assert!(FAVORITE_WRITE_INTERVAL_MS >= 1_000);
+    assert!(MAX_FAVORITE_WRITE_BATCH == 5);
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BiliOperation {
+    General,
+    Search,
+    Detail,
+    Frame,
+    FavoriteRead,
+    FavoriteWrite,
+}
+
+struct OperationLimiters {
+    general: RateLimiter,
+    search: RateLimiter,
+    detail: RateLimiter,
+    frame: RateLimiter,
+    favorite_read: RateLimiter,
+    favorite_write: RateLimiter,
+}
+
+impl OperationLimiters {
+    fn new() -> Self {
+        Self {
+            general: operation_limiter(100),
+            search: operation_limiter(SEARCH_INTERVAL_MS),
+            detail: operation_limiter(DETAIL_INTERVAL_MS),
+            frame: operation_limiter(FRAME_INTERVAL_MS),
+            favorite_read: operation_limiter(FAVORITE_READ_INTERVAL_MS),
+            favorite_write: operation_limiter(FAVORITE_WRITE_INTERVAL_MS),
+        }
+    }
+
+    async fn acquire(&self, operation: BiliOperation) {
+        let limiter = match operation {
+            BiliOperation::General => &self.general,
+            BiliOperation::Search => &self.search,
+            BiliOperation::Detail => &self.detail,
+            BiliOperation::Frame => &self.frame,
+            BiliOperation::FavoriteRead => &self.favorite_read,
+            BiliOperation::FavoriteWrite => &self.favorite_write,
+        };
+        limiter.acquire_one().await;
+    }
+}
+
+fn operation_limiter(interval_ms: u64) -> RateLimiter {
+    RateLimiter::builder()
+        .initial(1)
+        .refill(1)
+        .max(1)
+        .interval(Duration::from_millis(interval_ms))
+        .build()
+}
+
+#[derive(Clone, Default)]
+struct RiskControl {
+    cooldown_until_epoch: Arc<AtomicI64>,
+}
+
+impl RiskControl {
+    fn trip(&self) {
+        let until = Utc::now().timestamp() + RISK_CONTROL_COOLDOWN_SECONDS;
+        self.cooldown_until_epoch.fetch_max(until, Ordering::SeqCst);
+    }
+
+    fn remaining_seconds(&self) -> u64 {
+        self.cooldown_until_epoch
+            .load(Ordering::SeqCst)
+            .saturating_sub(Utc::now().timestamp())
+            .max(0) as u64
+    }
+}
+
+#[cfg(test)]
+mod operator_budget_tests {
+    use super::*;
+
+    #[test]
+    fn operator_budgets_keep_required_minimum_intervals() {
+        assert_eq!(MAX_FAVORITE_WRITE_BATCH, 5);
+    }
+
+    #[test]
+    fn risk_cooldown_fails_closed_and_expires_by_time() {
+        let risk = RiskControl::default();
+        assert_eq!(risk.remaining_seconds(), 0);
+        risk.trip();
+        assert!(risk.remaining_seconds() > 0);
+        risk.cooldown_until_epoch.store(0, Ordering::SeqCst);
+        assert_eq!(risk.remaining_seconds(), 0);
     }
 }

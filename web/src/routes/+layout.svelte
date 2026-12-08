@@ -2,6 +2,7 @@
 	import '../app.css';
 	import AppSidebar from '$lib/components/app-sidebar.svelte';
 	import BreadCrumb from '$lib/components/bread-crumb.svelte';
+	import GlobalOperatorPrompt from '$lib/components/global-operator-prompt.svelte';
 	import { Separator } from '$lib/components/ui/separator/index.js';
 	import { breadcrumbStore } from '$lib/stores/breadcrumb';
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
@@ -45,3 +46,4 @@
 		</div>
 	</Sidebar.Inset>
 </Sidebar.Provider>
+<GlobalOperatorPrompt />
