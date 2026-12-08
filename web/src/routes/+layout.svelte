@@ -9,6 +9,7 @@
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { ModeWatcher } from 'mode-watcher';
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { initializeUiTheme } from '$lib/stores/ui-theme';
 
@@ -39,6 +40,7 @@
 		<div
 			bind:this={main}
 			class="app-shell__content w-full overflow-y-auto"
+			class:app-shell__content--fixed={page.url.pathname.startsWith('/operator')}
 			style="scrollbar-width: thin; scrollbar-gutter: stable !important;"
 			id="main"
 		>

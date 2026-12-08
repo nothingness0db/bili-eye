@@ -184,7 +184,7 @@ impl OperatorSidecar {
                 provider: None,
                 model: None,
                 source: None,
-                reason: Some("未找到可用的 Eta provider 或 Operator sidecar；智能维护不可用".to_string()),
+                reason: Some("未找到可用的 Eta provider 或 Operator sidecar；快捷操作不可用".to_string()),
                 chat_ops_exposed_by_agentd: false,
             },
             Err(error) => SidecarStatus {

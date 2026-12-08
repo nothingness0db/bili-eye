@@ -5,6 +5,7 @@
 	import api from '$lib/api';
 	import { currentOperatorContext } from '$lib/operator-context';
 	import { setBreadcrumb } from '$lib/stores/breadcrumb';
+	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import type {
 		ApiError,
 		FavoriteFolder,
@@ -24,6 +25,8 @@
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import MessageSquarePlusIcon from '@lucide/svelte/icons/message-square-plus';
+	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
+	import PanelLeftIcon from '@lucide/svelte/icons/panel-left';
 	import PlayIcon from '@lucide/svelte/icons/play';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -45,6 +48,8 @@
 	let folderOptions = $state<FavoriteFolder[]>([]);
 	let selectedFolderId = $state<number | null>(null);
 	let newFolderName = $state('');
+	let historySheetOpen = $state(false);
+	let resultsSheetOpen = $state(false);
 	let chatScroll: HTMLDivElement;
 
 	const pendingApproval = $derived(
@@ -62,7 +67,7 @@
 		)
 	);
 	onMount(() => {
-		setBreadcrumb([{ label: '智能维护' }]);
+		setBreadcrumb([{ label: '快捷操作' }]);
 		void initialize();
 	});
 
@@ -312,17 +317,14 @@
 </script>
 
 <svelte:head>
-	<title>智能维护 - Bili Eye</title>
+	<title>快捷操作 - Bili Eye</title>
 </svelte:head>
 
 <div class="operator-workbench">
 	<header class="operator-head">
-		<div>
-			<div class="operator-head__eyebrow">
-				<BotIcon />
-				<span>Bili Eye Operator</span>
-			</div>
-			<h1>智能维护</h1>
+		<div class="operator-head__title">
+			<BotIcon />
+			<h1>快捷操作</h1>
 		</div>
 		<div class="operator-head__status">
 			{#if bootstrap?.sidecar.available}
@@ -345,7 +347,7 @@
 		<div class="operator-unavailable">
 			<CircleAlertIcon />
 			<div>
-				<strong>智能维护不可用</strong>
+				<strong>快捷操作不可用</strong>
 				<p>{bootstrap?.sidecar.reason ?? '正在检查本地 sidecar 配置。'}</p>
 				<p>
 					Eta provider 未发现。已探测 Eta agentd 的 provider/session RPC；当前协议没有 llm chat
@@ -382,42 +384,44 @@
 				/>
 			</div>
 
-			<div class="task-stack">
-				{#each activeTasks.slice(0, 12) as task (task.id)}
-					<button
-						type="button"
-						class="task-row"
-						class:is-active={task.id === active?.task?.id}
-						onclick={() => task.conversationId && openConversation(task.conversationId)}
-					>
-						<span class="task-row__status task-row__status--{task.status}"></span>
-						<span class="task-row__body">
-							<strong>{task.title}</strong>
-							<small>{taskStatusLabel(task.status)} · {task.mode}</small>
-						</span>
-						<ChevronRightIcon />
-					</button>
-				{:else}
-					<div class="operator-empty">暂无任务</div>
-				{/each}
-			</div>
+			<div class="operator-history-body">
+				<div class="task-stack">
+					{#each activeTasks.slice(0, 12) as task (task.id)}
+						<button
+							type="button"
+							class="task-row"
+							class:is-active={task.id === active?.task?.id}
+							onclick={() => task.conversationId && openConversation(task.conversationId)}
+						>
+							<span class="task-row__status task-row__status--{task.status}"></span>
+							<span class="task-row__body">
+								<strong>{task.title}</strong>
+								<small>{taskStatusLabel(task.status)} · {task.mode}</small>
+							</span>
+							<ChevronRightIcon />
+						</button>
+					{:else}
+						<div class="operator-empty">暂无任务</div>
+					{/each}
+				</div>
 
-			<div class="operator-rail__subhead">
-				<span class="operator-section-label">长对话</span>
-				<HistoryIcon />
-			</div>
-			<div class="conversation-stack">
-				{#each visibleConversations as conversation (conversation.id)}
-					<button
-						type="button"
-						class="conversation-row"
-						class:is-active={conversation.id === active?.conversation.id}
-						onclick={() => openConversation(conversation.id)}
-					>
-						<span>{conversation.title}</span>
-						<small>{formatTime(conversation.updatedAt)}</small>
-					</button>
-				{/each}
+				<div class="operator-rail__subhead">
+					<span class="operator-section-label">长对话</span>
+					<HistoryIcon />
+				</div>
+				<div class="conversation-stack">
+					{#each visibleConversations as conversation (conversation.id)}
+						<button
+							type="button"
+							class="conversation-row"
+							class:is-active={conversation.id === active?.conversation.id}
+							onclick={() => openConversation(conversation.id)}
+						>
+							<span>{conversation.title}</span>
+							<small>{formatTime(conversation.updatedAt)}</small>
+						</button>
+					{/each}
+				</div>
 			</div>
 		</aside>
 
@@ -427,16 +431,34 @@
 					<span class="operator-section-label">对话</span>
 					<h2>{active?.conversation.title ?? '新建维护任务'}</h2>
 				</div>
-				{#if active}
+				<div class="operator-dialogue__actions">
 					<button
-						class="text-action"
+						class="icon-action operator-mobile-action"
 						type="button"
-						disabled={actionBusy}
-						onclick={compactConversation}
+						title="任务与对话"
+						onclick={() => (historySheetOpen = true)}
 					>
-						压缩上下文
+						<PanelLeftIcon />
 					</button>
-				{/if}
+					<button
+						class="icon-action operator-mobile-action"
+						type="button"
+						title="运行结果"
+						onclick={() => (resultsSheetOpen = true)}
+					>
+						<ListChecksIcon />
+					</button>
+					{#if active}
+						<button
+							class="text-action"
+							type="button"
+							disabled={actionBusy}
+							onclick={compactConversation}
+						>
+							压缩上下文
+						</button>
+					{/if}
+				</div>
 			</div>
 
 			<div class="chat-stream" bind:this={chatScroll}>
@@ -725,52 +747,311 @@
 			{/if}
 		</aside>
 	</div>
+
+	<Sheet.Root bind:open={historySheetOpen}>
+		<Sheet.Content side="left" class="operator-sheet operator-sheet--history">
+			<Sheet.Header>
+				<Sheet.Title>任务与长对话</Sheet.Title>
+				<Sheet.Description>切换当前快捷操作上下文</Sheet.Description>
+			</Sheet.Header>
+			<div class="operator-sheet__scroll">
+				<button
+					class="primary-action operator-sheet__new"
+					type="button"
+					onclick={createConversation}
+				>
+					<MessageSquarePlusIcon />
+					新建对话
+				</button>
+				<span class="operator-section-label">任务</span>
+				<div class="task-stack operator-sheet__stack">
+					{#each activeTasks.slice(0, 20) as task (task.id)}
+						<button
+							type="button"
+							class="task-row"
+							class:is-active={task.id === active?.task?.id}
+							onclick={() => {
+								historySheetOpen = false;
+								if (task.conversationId) void openConversation(task.conversationId);
+							}}
+						>
+							<span class="task-row__status task-row__status--{task.status}"></span>
+							<span class="task-row__body">
+								<strong>{task.title}</strong>
+								<small>{taskStatusLabel(task.status)} · {task.mode}</small>
+							</span>
+							<ChevronRightIcon />
+						</button>
+					{:else}
+						<div class="operator-empty">暂无任务</div>
+					{/each}
+				</div>
+				<span class="operator-section-label">长对话</span>
+				<div class="conversation-stack operator-sheet__stack">
+					{#each visibleConversations as conversation (conversation.id)}
+						<button
+							type="button"
+							class="conversation-row"
+							class:is-active={conversation.id === active?.conversation.id}
+							onclick={() => {
+								historySheetOpen = false;
+								void openConversation(conversation.id);
+							}}
+						>
+							<span>{conversation.title}</span>
+							<small>{formatTime(conversation.updatedAt)}</small>
+						</button>
+					{/each}
+				</div>
+			</div>
+		</Sheet.Content>
+	</Sheet.Root>
+
+	<Sheet.Root bind:open={resultsSheetOpen}>
+		<Sheet.Content side="right" class="operator-sheet operator-sheet--results">
+			<Sheet.Header>
+				<Sheet.Title>运行结果</Sheet.Title>
+				<Sheet.Description>
+					{active?.task ? taskStatusLabel(active.task.status) : '等待任务'}
+				</Sheet.Description>
+			</Sheet.Header>
+			<div class="operator-sheet__scroll operator-sheet__results">
+				{#if active?.task}
+					<div class="task-summary">
+						<div>
+							<span>模式</span>
+							<strong>{active.task.mode}</strong>
+						</div>
+						<div>
+							<span>动作</span>
+							<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
+						</div>
+						<div>
+							<span>目标</span>
+							<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
+						</div>
+						<div>
+							<span>候选</span>
+							<strong>{active.candidates.length}</strong>
+						</div>
+					</div>
+
+					{#if latestRun}
+						<div class="run-meter">
+							<div class="run-meter__head">
+								<span>{latestRun.phase}</span>
+								<strong>{latestRun.current}/{latestRun.total || '—'}</strong>
+							</div>
+							<div class="run-meter__track">
+								<span
+									style:width="{(latestRun.total ? latestRun.current / latestRun.total : 0.04) *
+										100}%"
+								></span>
+							</div>
+							<p>{latestRun.message}</p>
+						</div>
+					{/if}
+
+					<div class="result-actions">
+						{#if ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
+							<button
+								type="button"
+								class="primary-action"
+								disabled={actionBusy}
+								onclick={runPreview}
+							>
+								<PlayIcon />
+								运行预览
+							</button>
+						{/if}
+						{#if pendingApproval}
+							<button
+								type="button"
+								class="primary-action"
+								disabled={actionBusy}
+								onclick={() => decideApproval(true)}
+							>
+								<CheckIcon />
+								批准候选
+							</button>
+							<button
+								type="button"
+								class="secondary-action"
+								disabled={actionBusy}
+								onclick={() => decideApproval(false)}
+							>
+								<XIcon />
+								拒绝
+							</button>
+						{/if}
+						{#if active.task.status === 'approved'}
+							<button
+								type="button"
+								class="danger-action"
+								disabled={actionBusy}
+								onclick={executeTask}
+							>
+								<ShieldCheckIcon />
+								执行 {selectedIds.length} 条
+							</button>
+						{/if}
+					</div>
+
+					{#if pendingApproval}
+						<div class="approval-strip">
+							<Clock3Icon />
+							<div>
+								<strong>等待人工确认</strong>
+								<p>{pendingApproval.summary}</p>
+							</div>
+						</div>
+					{/if}
+
+					{#if active.rules.length}
+						<section class="result-section">
+							<header>
+								<span class="operator-section-label">当前规则</span>
+								<small>{active.rules.length}</small>
+							</header>
+							<div class="rule-cloud">
+								{#each active.rules as rule (rule.id)}
+									<span class="operator-chip">{rule.kind}: {rule.value}</span>
+								{/each}
+							</div>
+						</section>
+					{/if}
+
+					{#if active.candidates.length}
+						<section class="result-section">
+							<header>
+								<span class="operator-section-label">候选预览</span>
+								<small>{selectedIds.length} 已选</small>
+							</header>
+							<div class="candidate-list operator-sheet__candidate-list">
+								{#each active.candidates as candidate (candidate.id)}
+									<article
+										class="candidate-item"
+										class:is-selected={selectedIds.includes(candidate.id)}
+									>
+										<button
+											class="candidate-check"
+											type="button"
+											title="选择候选"
+											onclick={() => toggleCandidate(candidate)}
+										>
+											{#if selectedIds.includes(candidate.id)}
+												<CheckIcon />
+											{:else}
+												<SquareIcon />
+											{/if}
+										</button>
+										<div class="candidate-item__body">
+											<a href={candidate.sourceUrl} target="_blank" rel="noreferrer">
+												{candidate.title}
+											</a>
+											<p>{candidate.reason}</p>
+											<div class="frame-strip">
+												{#each candidate.evidence.frames?.slice(0, 3) ?? [] as frame (frame.url ?? frame.label ?? 'frame')}
+													{#if frame.url}
+														<figure>
+															<img
+																src={frame.url}
+																alt={`${candidate.title} ${frame.label ?? '帧证据'}`}
+															/>
+															<figcaption>{frame.label}</figcaption>
+														</figure>
+													{/if}
+												{/each}
+											</div>
+										</div>
+									</article>
+								{/each}
+							</div>
+							<button
+								class="text-action"
+								type="button"
+								onclick={() => saveCandidateSelection(true)}
+							>
+								保存候选选择
+							</button>
+						</section>
+					{/if}
+
+					{#if active.artifacts.length}
+						<section class="result-section">
+							<header>
+								<span class="operator-section-label">结果产物</span>
+								<small>{active.artifacts.length}</small>
+							</header>
+							<div class="artifact-list">
+								{#each active.artifacts.slice(0, 8) as artifact (artifact.id)}
+									<details>
+										<summary>
+											<span>{artifact.title}</span>
+											<code>{artifact.kind}</code>
+										</summary>
+										<pre>{JSON.stringify(artifact.content, null, 2)}</pre>
+									</details>
+								{/each}
+							</div>
+						</section>
+					{/if}
+				{:else}
+					<div class="operator-empty">暂无运行结果</div>
+				{/if}
+			</div>
+		</Sheet.Content>
+	</Sheet.Root>
 </div>
 
 <style>
 	.operator-workbench {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-md);
+		gap: var(--space-sm);
+		height: calc(100dvh - 1rem - 64px - var(--space-md) - var(--space-md));
 		max-width: var(--container);
-		min-height: calc(100vh - 120px);
+		min-height: 0;
 		margin-inline: auto;
+		overflow: hidden;
 	}
 
 	.operator-head {
 		display: flex;
-		align-items: end;
+		flex: 0 0 46px;
+		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-md);
-		padding-bottom: var(--space-sm);
+		min-width: 0;
+		padding-bottom: var(--space-xs);
 		border-bottom: 1px solid var(--color-ink);
 	}
 
+	.operator-head__title {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		min-width: 0;
+	}
+
+	.operator-head__title :global(svg) {
+		width: 17px;
+		height: 17px;
+		color: var(--color-accent);
+	}
+
 	.operator-head h1 {
-		margin: 4px 0 0;
+		margin: 0;
 		font-family: var(--font-display);
-		font-size: var(--text-display-s);
+		font-size: var(--text-xl);
 		line-height: 1;
 		letter-spacing: 0;
 	}
 
-	.operator-head__eyebrow,
 	.operator-head__status {
 		display: flex;
 		align-items: center;
 		gap: 8px;
-	}
-
-	.operator-head__eyebrow {
-		color: var(--color-muted);
-		font-size: var(--text-xs);
-		font-weight: 600;
-		text-transform: uppercase;
-	}
-
-	.operator-head__eyebrow :global(svg) {
-		width: 15px;
-		height: 15px;
 	}
 
 	.operator-head__status {
@@ -829,8 +1110,10 @@
 
 	.operator-grid {
 		display: grid;
-		grid-template-columns: minmax(220px, 270px) minmax(380px, 1fr) minmax(300px, 390px);
-		min-height: 680px;
+		grid-template-columns: minmax(210px, 250px) minmax(0, 1fr) minmax(300px, 370px);
+		grid-template-rows: minmax(0, 1fr);
+		flex: 1;
+		min-height: 0;
 		border: 1px solid var(--color-rule);
 		border-radius: var(--radius-card);
 		background: var(--color-plate);
@@ -846,6 +1129,9 @@
 	.operator-rail {
 		display: flex;
 		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+		overflow: hidden;
 		background: var(--color-paper-2);
 	}
 
@@ -857,6 +1143,7 @@
 		gap: var(--space-sm);
 		padding: var(--space-md);
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		border-left: 1px solid var(--color-rule);
 	}
 
@@ -961,12 +1248,23 @@
 		box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-focus) 22%, transparent);
 	}
 
+	.operator-history-body {
+		display: grid;
+		grid-template-rows: minmax(0, 1.15fr) auto minmax(0, 0.85fr);
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+	}
+
 	.task-stack,
 	.conversation-stack {
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+		min-height: 0;
 		padding: 6px 8px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 
 	.task-row,
@@ -1044,11 +1342,13 @@
 
 	.operator-rail__subhead {
 		display: flex;
+		flex: 0 0 auto;
 		align-items: center;
 		justify-content: space-between;
-		margin-top: auto;
+		margin-top: 0;
 		padding: 10px 12px 4px;
 		border-top: 1px solid var(--color-rule-2);
+		border-bottom: 1px solid var(--color-rule-2);
 	}
 
 	.operator-rail__subhead :global(svg) {
@@ -1058,8 +1358,7 @@
 	}
 
 	.conversation-stack {
-		max-height: 250px;
-		overflow-y: auto;
+		max-height: none;
 	}
 
 	.conversation-row {
@@ -1069,6 +1368,9 @@
 	.operator-dialogue {
 		display: grid;
 		grid-template-rows: auto minmax(0, 1fr) auto;
+		height: 100%;
+		min-height: 0;
+		overflow: hidden;
 		background: var(--color-plate);
 	}
 
@@ -1077,9 +1379,20 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		min-height: 64px;
+		min-height: 56px;
 		padding: 11px 16px;
 		border-bottom: 1px solid var(--color-rule-2);
+	}
+
+	.operator-dialogue__actions {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-shrink: 0;
+	}
+
+	.operator-mobile-action {
+		display: none;
 	}
 
 	.operator-dialogue__head h2 {
@@ -1096,10 +1409,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 14px;
-		min-height: 400px;
-		max-height: calc(100vh - 350px);
+		min-height: 0;
+		max-height: none;
 		padding: 20px;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		scrollbar-width: thin;
 	}
 
@@ -1632,6 +1946,63 @@
 		animation: spin 0.8s linear infinite;
 	}
 
+	:global(.operator-sheet) {
+		gap: 0;
+		padding: 0;
+		background: var(--color-paper);
+	}
+
+	:global(.operator-sheet--history) {
+		width: min(86vw, 360px) !important;
+	}
+
+	:global(.operator-sheet--results) {
+		width: min(94vw, 440px) !important;
+	}
+
+	:global(.operator-sheet) :global([data-slot='sheet-header']) {
+		flex: 0 0 auto;
+		padding: 18px 18px 13px;
+		border-bottom: 1px solid var(--color-rule-2);
+	}
+
+	:global(.operator-sheet) :global([data-slot='sheet-title']) {
+		font-family: var(--font-display);
+		font-size: var(--text-xl);
+	}
+
+	.operator-sheet__scroll {
+		display: grid;
+		align-content: start;
+		gap: var(--space-sm);
+		min-height: 0;
+		padding: 14px 18px 24px;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.operator-sheet__new {
+		justify-self: start;
+	}
+
+	.operator-sheet__stack {
+		max-height: none;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-control);
+		background: var(--color-paper-2);
+	}
+
+	.operator-sheet__results {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-sm);
+	}
+
+	.operator-sheet__candidate-list {
+		max-height: none;
+		overflow: visible;
+	}
+
 	@keyframes spin {
 		to {
 			transform: rotate(360deg);
@@ -1656,61 +2027,74 @@
 
 	@media (max-width: 78rem) {
 		.operator-grid {
-			grid-template-columns: 220px minmax(360px, 1fr) 320px;
+			grid-template-columns: minmax(190px, 220px) minmax(0, 1fr) minmax(280px, 320px);
 		}
 	}
 
 	@media (max-width: 64rem) {
 		.operator-grid {
-			grid-template-columns: 210px minmax(0, 1fr);
-		}
-
-		.operator-rail--results {
-			grid-column: 1 / -1;
-			display: grid;
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-			border-top: 1px solid var(--color-rule);
-			border-left: 0;
-			max-height: none;
-		}
-
-		.operator-rail--results > :first-child,
-		.operator-rail--results > .task-summary,
-		.operator-rail--results > .result-actions,
-		.operator-rail--results > .approval-strip {
-			grid-column: 1 / -1;
+			grid-template-columns: 180px minmax(0, 1fr) 280px;
 		}
 	}
 
-	@media (max-width: 46rem) {
+	@media (max-width: 60rem) {
+		.operator-workbench {
+			height: calc(100dvh - 1rem - 56px - var(--space-sm) - var(--space-md));
+		}
+	}
+
+	@media (max-width: 52rem) {
+		.operator-workbench {
+			height: calc(100dvh - 1rem - 56px - var(--space-sm) - var(--space-md));
+		}
+
 		.operator-head {
-			align-items: flex-start;
-			flex-direction: column;
+			flex-basis: 42px;
+			gap: var(--space-xs);
+			align-items: center;
+			padding-bottom: 4px;
 		}
 
 		.operator-head__status {
-			justify-content: flex-start;
+			flex-wrap: nowrap;
+			justify-content: flex-end;
+			overflow: hidden;
+			font-size: 0.68rem;
+			white-space: nowrap;
+		}
+
+		.operator-head__status code {
+			overflow: hidden;
+			max-width: 120px;
+			text-overflow: ellipsis;
 		}
 
 		.operator-grid {
-			display: flex;
-			flex-direction: column;
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: minmax(0, 1fr);
 			min-height: 0;
-			overflow: visible;
+			overflow: hidden;
 			border-radius: var(--radius-card);
 		}
 
-		.operator-rail--history {
+		.operator-rail--history,
+		.operator-rail--results {
 			display: none;
 		}
 
-		.operator-dialogue {
-			min-height: calc(100vh - 185px);
+		.operator-mobile-action {
+			display: grid;
+		}
+
+		.operator-dialogue__head {
+			min-height: 50px;
+			padding: 8px 10px;
 		}
 
 		.chat-stream {
-			min-height: 300px;
-			max-height: calc(100vh - 410px);
+			min-height: 0;
+			max-height: none;
 			padding: 14px;
 		}
 
@@ -1724,11 +2108,6 @@
 
 		.composer-new-folder {
 			display: none;
-		}
-
-		.operator-rail--results {
-			display: flex;
-			flex-direction: column;
 		}
 
 		.operator-composer {

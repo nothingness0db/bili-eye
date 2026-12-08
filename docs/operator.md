@@ -100,7 +100,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 
 
 - [桌面三栏](./assets/operator-workbench-desktop.png)
 - [移动端对话](./assets/operator-workbench-mobile.png)
+- [移动端结果 Sheet](./assets/operator-workbench-mobile-results.png)
 - [全局快捷输入](./assets/operator-quick-input.png)
+
+Playwright 在 1500×900 基准视口测得：
+
+| CSS 视口 | document 高度 | viewport 高度 | `#main` client/scroll | 内部滚动区 |
+| --- | ---: | ---: | ---: | ---: |
+| 1280×800 | 800 | 800 | 720 / 720 | 4 |
+| 1440×900 | 900 | 900 | 820 / 820 | 4 |
+| 1500×900 | 900 | 900 | 820 / 820 | 4 |
+| 1024×800（1280@125%） | 800 | 800 | 720 / 720 | 4 |
+| 1152×900（1440@125%） | 900 | 900 | 820 / 820 | 4 |
+| 1200×900（1500@125%） | 900 | 900 | 820 / 820 | 4 |
+
+四个内部滚动区为任务列表、长对话列表、聊天流和结果栏；外层 `#main` 固定为
+`overflow:hidden`。52rem 以下任务和结果切换为 Sheet，主视图只保留对话与录入区。
 
 ## 迁移与回滚
 

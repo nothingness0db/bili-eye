@@ -41,11 +41,6 @@
 						title: '日志',
 						icon: SquareTerminalIcon,
 						href: '/logs'
-					},
-					{
-						title: '智能维护',
-						icon: BotIcon,
-						href: '/operator'
 					}
 				]
 			},
@@ -170,6 +165,24 @@
 		</Sidebar.Group>
 	</Sidebar.Content>
 	<Sidebar.Footer>
+		<Sidebar.Separator />
+		<Sidebar.Menu>
+			<Sidebar.MenuItem>
+				<Sidebar.MenuButton class="h-8" isActive={isActive('/operator')}>
+					{#snippet child({ props })}
+						<a
+							href="/operator"
+							{...props}
+							aria-current={isActive('/operator') ? 'page' : undefined}
+							onclick={closeMobileSidebar}
+						>
+							<BotIcon class="size-4" />
+							<span class="text-sm">快捷操作</span>
+						</a>
+					{/snippet}
+				</Sidebar.MenuButton>
+			</Sidebar.MenuItem>
+		</Sidebar.Menu>
 		<Sidebar.Separator />
 		<Sidebar.Menu>
 			<Sidebar.MenuItem>

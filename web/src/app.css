@@ -88,6 +88,13 @@ body {
 	padding: var(--space-md) var(--gutter) var(--space-xl);
 }
 
+.app-shell__content.app-shell__content--fixed {
+	flex: 1;
+	min-height: 0;
+	overflow: hidden;
+	padding-bottom: var(--space-md);
+}
+
 .app-shell__header {
 	min-height: 64px;
 	border-bottom: var(--rule-hair) solid var(--color-rule-2);

@@ -103,7 +103,7 @@
 		position: fixed;
 		right: 22px;
 		bottom: 20px;
-		z-index: var(--z-sticky);
+		z-index: var(--z-raised);
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
