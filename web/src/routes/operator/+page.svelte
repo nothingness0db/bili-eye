@@ -85,11 +85,15 @@
 	let wizardDefaultModel = $state('');
 	let wizardDiscovery = $state<OperatorDiscoverResponse | null>(null);
 	let wizardSourceId = $state<number | null>(null);
-	let wizardLogin = $state<OperatorEtaLoginResponse | null>(null);
 	let wizardBusy = $state(false);
 	let wizardError = $state('');
 	let detailNewKey = $state('');
 	let modelConfirmAction = $state<'disable' | 'delete' | null>(null);
+	let etaLogin = $state<OperatorEtaLoginResponse | null>(null);
+	let etaLoginConnector = $state('');
+	let etaLoginApiKey = $state('');
+	let etaConnectionConfirm = $state<string | null>(null);
+	let etaConnectionBusy = $state<string | null>(null);
 	let chatScroll: HTMLDivElement;
 
 	const pendingApproval = $derived(
@@ -220,7 +224,6 @@
 		wizardDefaultModel = '';
 		wizardDiscovery = null;
 		wizardSourceId = null;
-		wizardLogin = null;
 		wizardError = '';
 		wizardBusy = false;
 	}
@@ -232,11 +235,18 @@
 	}
 
 	function chooseModelPreset(preset: OperatorModelPreset) {
+		if (preset.authMode === 'eta_gateway') {
+			const source = modelCatalog?.sources.find((item) => item.kind === 'eta_gateway');
+			if (!source) {
+				modelServicesError = 'Eta Token Plan 尚未由 Eta gateway 同步';
+				void loadModelCatalog();
+				return;
+			}
+			openModelSource(source.id);
+			return;
+		}
 		wizardPreset = preset;
-		wizardBaseUrl =
-			preset.authMode === 'eta' && modelCatalog?.etaGateway.baseUrl
-				? modelCatalog.etaGateway.baseUrl
-				: preset.baseUrl;
+		wizardBaseUrl = preset.baseUrl;
 		wizardDefaultModel = preset.defaultModel;
 		wizardStep = 2;
 		wizardError = '';
@@ -267,46 +277,6 @@
 			wizardDiscovery = null;
 		} finally {
 			wizardBusy = false;
-		}
-	}
-
-	async function startWizardOauthLogin() {
-		if (!wizardPreset || wizardBusy) return;
-		wizardBusy = true;
-		wizardError = '';
-		try {
-			if (!wizardSourceId) {
-				const created = await api.createOperatorModelSource({
-					presetKey: wizardPreset.key,
-					name: wizardPreset.name,
-					baseUrl: wizardBaseUrl,
-					models: [],
-					importedFromEta: false
-				});
-				wizardSourceId = created.data.id;
-			}
-			wizardLogin = (await api.startOperatorModelLogin(wizardSourceId)).data;
-			wizardError =
-				wizardLogin.verificationUrl || wizardLogin.deviceCode ? '' : wizardLogin.message;
-		} catch (error) {
-			wizardError = errorMessage(error);
-		} finally {
-			wizardBusy = false;
-			await loadModelCatalog();
-		}
-	}
-
-	async function pollWizardOauthLogin() {
-		if (!wizardSourceId || wizardBusy) return;
-		wizardBusy = true;
-		try {
-			wizardLogin = (await api.pollOperatorModelLogin(wizardSourceId)).data;
-			if (wizardLogin.status === 'complete') wizardError = '';
-		} catch (error) {
-			wizardError = errorMessage(error);
-		} finally {
-			wizardBusy = false;
-			await loadModelCatalog();
 		}
 	}
 
@@ -364,8 +334,7 @@
 						baseUrl: wizardBaseUrl,
 						apiKey: wizardApiKey || undefined,
 						models: wizardModels,
-						defaultModel: wizardDefaultModel,
-						deviceSession: wizardLogin?.session
+						defaultModel: wizardDefaultModel
 					})
 				).data;
 			}
@@ -383,21 +352,106 @@
 		}
 	}
 
-	async function importEtaProviders() {
+	async function refreshEtaGateway() {
 		modelServicesBusy = true;
 		modelServicesError = '';
 		try {
-			const imported = await api.importOperatorEtaProviders();
+			await api.refreshOperatorEtaGateway();
 			await loadModelCatalog();
-			if (imported.data[0]) {
-				selectedModelSourceId = imported.data[0].id;
-				modelSheetView = 'detail';
-			}
-			toast.success(`已导入 ${imported.data.length} 个 Eta provider`);
+			toast.success('Eta gateway 已同步');
 		} catch (error) {
 			modelServicesError = errorMessage(error);
 		} finally {
 			modelServicesBusy = false;
+		}
+	}
+
+	async function startEtaLogin(connector: string) {
+		etaConnectionBusy = connector;
+		modelServicesError = '';
+		try {
+			etaLoginConnector = connector;
+			etaLogin = (await api.startOperatorEtaLogin(connector)).data;
+			modelServicesError = etaLogin.deviceCode || etaLogin.verificationUrl ? '' : etaLogin.message;
+		} catch (error) {
+			modelServicesError = errorMessage(error);
+		} finally {
+			etaConnectionBusy = null;
+		}
+	}
+
+	async function pollEtaLogin() {
+		if (!etaLogin?.id) return;
+		etaConnectionBusy = etaLoginConnector || 'eta-login';
+		try {
+			etaLogin = (await api.pollOperatorEtaLogin(etaLogin.id)).data;
+			modelServicesError = etaLogin.status === 'failed' ? etaLogin.message : modelServicesError;
+			if (etaLogin.status === 'succeeded') {
+				etaLogin = null;
+				await loadModelCatalog();
+				toast.success('Eta 账号登录成功');
+			}
+		} catch (error) {
+			modelServicesError = errorMessage(error);
+		} finally {
+			etaConnectionBusy = null;
+		}
+	}
+
+	async function submitEtaApiKey() {
+		if (!etaLogin?.id || !etaLoginApiKey.trim()) return;
+		etaConnectionBusy = etaLoginConnector || 'eta-login';
+		try {
+			etaLogin = (await api.submitOperatorEtaLogin(etaLogin.id, etaLoginApiKey.trim())).data;
+			etaLoginApiKey = '';
+			if (etaLogin.status === 'succeeded') {
+				etaLogin = null;
+				await loadModelCatalog();
+				toast.success('Eta 凭据已提交');
+			}
+		} catch (error) {
+			modelServicesError = errorMessage(error);
+		} finally {
+			etaConnectionBusy = null;
+		}
+	}
+
+	async function cancelEtaLogin() {
+		if (etaLogin?.id) {
+			try {
+				await api.cancelOperatorEtaLogin(etaLogin.id);
+			} catch (error) {
+				modelServicesError = errorMessage(error);
+			}
+		}
+		etaLogin = null;
+		etaLoginApiKey = '';
+		etaLoginConnector = '';
+	}
+
+	async function setEtaConnectionEnabled(id: string, enabled: boolean) {
+		etaConnectionBusy = id;
+		try {
+			await api.setOperatorEtaConnectionEnabled(id, enabled);
+			await loadModelCatalog();
+		} catch (error) {
+			modelServicesError = errorMessage(error);
+		} finally {
+			etaConnectionBusy = null;
+		}
+	}
+
+	async function removeEtaConnection(id: string) {
+		etaConnectionBusy = id;
+		try {
+			await api.removeOperatorEtaConnection(id);
+			etaConnectionConfirm = null;
+			await loadModelCatalog();
+			toast.success('Eta 账号已移除');
+		} catch (error) {
+			modelServicesError = errorMessage(error);
+		} finally {
+			etaConnectionBusy = null;
 		}
 	}
 
@@ -467,24 +521,6 @@
 			detailNewKey = '';
 			await loadModelCatalog();
 			toast.success('密钥已更新');
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			modelServicesBusy = false;
-		}
-	}
-
-	async function startDetailLogin() {
-		if (!selectedModelSource) return;
-		modelServicesBusy = true;
-		modelServicesError = '';
-		try {
-			const login = (await api.startOperatorModelLogin(selectedModelSource.id)).data;
-			wizardLogin = login;
-			modelServicesError =
-				login.verificationUrl && login.deviceCode
-					? `设备码 ${login.deviceCode}，打开 ${login.verificationUrl}`
-					: login.message;
 		} catch (error) {
 			modelServicesError = errorMessage(error);
 		} finally {
@@ -761,6 +797,7 @@
 	}
 
 	function modelSourceIcon(kind: string) {
+		if (kind === 'eta_gateway') return ServerCogIcon;
 		if (kind === 'codex') return CodeIcon;
 		if (kind === 'grok') return SparkleIcon;
 		if (kind === 'deepseek') return BrainIcon;
@@ -770,7 +807,6 @@
 		if (kind === 'glm_cn' || kind === 'glm_global') return GemIcon;
 		if (kind === 'google_ai') return CloudIcon;
 		if (kind === 'opencode_zen') return TerminalIcon;
-		if (kind === 'eta_token_plan') return ServerCogIcon;
 		return GlobeIcon;
 	}
 
@@ -1577,14 +1613,6 @@
 					</div>
 					<div class="model-services__head-actions">
 						{#if modelSheetView === 'list'}
-							<button
-								class="secondary-action"
-								type="button"
-								disabled={modelServicesBusy}
-								onclick={importEtaProviders}
-							>
-								导入 Eta provider
-							</button>
 							<button class="primary-action" type="button" onclick={startModelWizard}>
 								<PlusIcon />
 								添加来源
@@ -1685,103 +1713,43 @@
 									</div>
 								</div>
 
-								{#if wizardPreset.authMode === 'eta'}
-									<div class="model-connect__notice">
-										<ServerCogIcon />
-										<div>
-											<strong>
-												{modelCatalog?.etaGateway.available ? 'Eta 网关可用' : 'Eta 网关未连接'}
-											</strong>
-											<p>{modelCatalog?.etaGateway.detail}</p>
-										</div>
-									</div>
-									<button
-										class="secondary-action"
-										type="button"
-										disabled={modelServicesBusy}
-										onclick={importEtaProviders}
-									>
-										导入本机 Eta provider
-									</button>
-								{:else if wizardPreset.authMode === 'oauth'}
-									<div class="model-connect__notice">
-										<KeyRoundIcon />
-										<div>
-											<strong>订阅设备码登录</strong>
-											<p>登录由 Eta sidecar 完成；Eta 不可用时会明确失败，不会伪造登录状态。</p>
-										</div>
-									</div>
+								<label class="model-field">
+									<span>Base URL</span>
+									<input bind:value={wizardBaseUrl} placeholder="https://api.example.com/v1" />
+								</label>
+								<label class="model-field">
+									<span>API Key</span>
+									<input
+										bind:value={wizardApiKey}
+										type="password"
+										autocomplete="new-password"
+										placeholder="保存后只显示掩码"
+									/>
+								</label>
+								<label class="model-field">
+									<span>模型 ID（可手填逗号分隔）</span>
+									<input
+										bind:value={wizardManualModels}
+										placeholder={wizardPreset.defaultModel || 'model-id'}
+									/>
+								</label>
+								<div class="model-test-row">
 									<button
 										class="secondary-action"
 										type="button"
 										disabled={wizardBusy}
-										onclick={startWizardOauthLogin}
+										onclick={testWizardConnection}
 									>
 										{#if wizardBusy}<LoaderCircleIcon class="spin" />{/if}
-										开始设备码登录
+										<RefreshCwIcon />
+										测试连接
 									</button>
-									{#if wizardSourceId}
-										<button
-											class="text-action"
-											type="button"
-											disabled={wizardBusy}
-											onclick={pollWizardOauthLogin}
-										>
-											检查登录状态
-										</button>
+									{#if wizardDiscovery}
+										<span class="model-test-status" class:is-success={wizardDiscovery.success}>
+											{wizardDiscovery.message}
+										</span>
 									{/if}
-									{#if wizardLogin?.deviceCode}
-										<div class="device-code">
-											<code>{wizardLogin.deviceCode}</code>
-											{#if wizardLogin.verificationUrl}
-												<a href={wizardLogin.verificationUrl} target="_blank" rel="noreferrer">
-													打开验证页面
-												</a>
-											{/if}
-										</div>
-									{/if}
-								{:else}
-									<label class="model-field">
-										<span>Base URL</span>
-										<input bind:value={wizardBaseUrl} placeholder="https://api.example.com/v1" />
-									</label>
-									<label class="model-field">
-										<span>API Key</span>
-										<input
-											bind:value={wizardApiKey}
-											type="password"
-											autocomplete="new-password"
-											placeholder="保存后只显示掩码"
-										/>
-									</label>
-									<label class="model-field">
-										<span>模型 ID（可手填逗号分隔）</span>
-										<input
-											bind:value={wizardManualModels}
-											placeholder={wizardPreset.defaultModel || 'model-id'}
-										/>
-									</label>
-								{/if}
-
-								{#if wizardPreset.authMode !== 'oauth'}
-									<div class="model-test-row">
-										<button
-											class="secondary-action"
-											type="button"
-											disabled={wizardBusy}
-											onclick={testWizardConnection}
-										>
-											{#if wizardBusy}<LoaderCircleIcon class="spin" />{/if}
-											<RefreshCwIcon />
-											测试连接
-										</button>
-										{#if wizardDiscovery}
-											<span class="model-test-status" class:is-success={wizardDiscovery.success}>
-												{wizardDiscovery.message}
-											</span>
-										{/if}
-									</div>
-								{/if}
+								</div>
 							</div>
 						{:else if wizardStep === 3}
 							<div class="model-catalog-step">
@@ -1819,7 +1787,7 @@
 							<div class="model-services__error">
 								<CircleAlertIcon />
 								<span>{wizardError}</span>
-								{#if wizardStep === 2 && wizardPreset?.authMode !== 'oauth'}
+								{#if wizardStep === 2}
 									<button class="text-action" type="button" onclick={testWizardConnection}>
 										重试
 									</button>
@@ -1890,50 +1858,43 @@
 									class="secondary-action"
 									type="button"
 									disabled={modelServicesBusy}
-									onclick={testModelSource}
+									onclick={selectedModelSource.kind === 'eta_gateway'
+										? refreshEtaGateway
+										: testModelSource}
 								>
 									<RefreshCwIcon />
-									测试连接
+									{selectedModelSource.kind === 'eta_gateway' ? '同步 Eta' : '测试连接'}
 								</button>
 								<button
 									class="secondary-action"
 									type="button"
-									disabled={modelServicesBusy}
+									disabled={modelServicesBusy || selectedModelSource.kind === 'eta_gateway'}
 									onclick={refreshModelSource}
 								>
 									<RefreshCwIcon />
 									刷新模型
 								</button>
-								{#if ['codex', 'grok'].includes(selectedModelSource.kind)}
+								{#if selectedModelSource.kind !== 'eta_gateway'}
 									<button
 										class="secondary-action"
 										type="button"
-										disabled={modelServicesBusy}
-										onclick={startDetailLogin}
+										onclick={() =>
+											(modelConfirmAction = selectedModelSource.enabled ? 'disable' : null)}
 									>
-										<KeyRoundIcon />
-										重新登录
+										{selectedModelSource.enabled ? '停用' : '启用'}
+									</button>
+									<button
+										class="danger-action"
+										type="button"
+										onclick={() => (modelConfirmAction = 'delete')}
+									>
+										<Trash2Icon />
+										删除
 									</button>
 								{/if}
-								<button
-									class="secondary-action"
-									type="button"
-									onclick={() =>
-										(modelConfirmAction = selectedModelSource.enabled ? 'disable' : null)}
-								>
-									{selectedModelSource.enabled ? '停用' : '启用'}
-								</button>
-								<button
-									class="danger-action"
-									type="button"
-									onclick={() => (modelConfirmAction = 'delete')}
-								>
-									<Trash2Icon />
-									删除
-								</button>
 							</div>
 
-							{#if !selectedModelSource.enabled}
+							{#if !selectedModelSource.enabled && selectedModelSource.kind !== 'eta_gateway'}
 								<button class="text-action" type="button" onclick={() => setSourceEnabled(true)}>
 									启用此来源
 								</button>
@@ -1964,6 +1925,191 @@
 										取消
 									</button>
 								</div>
+							{/if}
+
+							{#if selectedModelSource.kind === 'eta_gateway'}
+								<section class="model-detail__section">
+									<header>
+										<h3>Eta Gateway</h3>
+										<span>{modelCatalog?.etaGateway.ready ? '就绪' : '不可用'}</span>
+									</header>
+									<div class="eta-status-grid">
+										<div>
+											<small>账号状态</small>
+											<strong>{modelCatalog?.etaGateway.accountStatus ?? '状态未知'}</strong>
+										</div>
+										<div>
+											<small>配额</small>
+											<strong>{modelCatalog?.etaGateway.quotaSummary ?? '无额度信息'}</strong>
+										</div>
+										<div>
+											<small>上次检查</small>
+											<strong>
+												{modelCatalog?.etaGateway.checkedAt
+													? formatTime(modelCatalog.etaGateway.checkedAt)
+													: '尚未检查'}
+											</strong>
+										</div>
+									</div>
+									<p class="eta-chain-note">
+										Bili Eye → 受 token 保护的 Eta adapter → Eta llm provider → CPA。Bili Eye
+										不读取或保存 CPA 随机 /v1 key。
+									</p>
+								</section>
+
+								<section class="model-detail__section">
+									<header>
+										<h3>已连接账号</h3>
+										<span>{modelCatalog?.etaGateway.connections.length ?? 0} 个</span>
+									</header>
+									<div class="eta-account-list">
+										{#each modelCatalog?.etaGateway.connections ?? [] as connection (connection.id)}
+											<div class="eta-account-row" class:is-disabled={!connection.enabled}>
+												<span class="model-source-row__icon"><KeyRoundIcon /></span>
+												<span class="eta-account-row__main">
+													<strong>{connection.name}</strong>
+													<small>{connection.connector} · {connection.detail}</small>
+												</span>
+												<span class="model-status model-status--{connection.status}">
+													{modelStatusLabel(connection.status)}
+												</span>
+												<button
+													class="text-action"
+													type="button"
+													disabled={etaConnectionBusy === connection.id}
+													onclick={() =>
+														setEtaConnectionEnabled(connection.id, !connection.enabled)}
+												>
+													{connection.enabled ? '停用' : '启用'}
+												</button>
+												<button
+													class="text-action"
+													type="button"
+													disabled={etaConnectionBusy === connection.connector}
+													onclick={() => startEtaLogin(connection.connector)}
+												>
+													重新登录
+												</button>
+												<button
+													class="text-action"
+													type="button"
+													onclick={() => (etaConnectionConfirm = connection.id)}
+												>
+													移除
+												</button>
+											</div>
+										{:else}
+											<div class="operator-empty">Eta gateway 尚未连接账号</div>
+										{/each}
+									</div>
+									{#if etaConnectionConfirm}
+										<div class="model-confirm">
+											<CircleAlertIcon />
+											<span>删除后需要在 Eta gateway 重新登录，确认移除该账号？</span>
+											<button
+												class="danger-action"
+												type="button"
+												disabled={etaConnectionBusy === etaConnectionConfirm}
+												onclick={() => removeEtaConnection(etaConnectionConfirm!)}
+											>
+												确认
+											</button>
+											<button
+												class="secondary-action"
+												type="button"
+												onclick={() => (etaConnectionConfirm = null)}
+											>
+												取消
+											</button>
+										</div>
+									{/if}
+								</section>
+
+								<section class="model-detail__section">
+									<header>
+										<h3>添加账号</h3>
+										<span>由 Eta gateway 管理</span>
+									</header>
+									<div class="eta-connector-list">
+										{#each modelCatalog?.etaGateway.connectors ?? [] as connector (connector.id)}
+											<button
+												class="model-directory__row"
+												type="button"
+												disabled={etaConnectionBusy === connector.id}
+												onclick={() => startEtaLogin(connector.id)}
+											>
+												<span>
+													<strong>{connector.name}</strong>
+													<small>
+														{connector.flow === 'oauth_device'
+															? '设备码订阅登录'
+															: connector.flow === 'api_key'
+																? 'API Key 登录，密钥只提交给 Eta'
+																: connector.flow}
+													</small>
+												</span>
+												<span>{connector.flow}</span>
+												<span class="text-action">连接</span>
+											</button>
+										{:else}
+											<div class="operator-empty">Eta gateway 未暴露登录 connector</div>
+										{/each}
+									</div>
+								</section>
+
+								{#if etaLogin}
+									<div class="eta-login-panel">
+										<div>
+											<strong>正在连接 {etaLoginConnector || etaLogin.provider}</strong>
+											<p>{etaLogin.message}</p>
+										</div>
+										{#if etaLogin.deviceCode}
+											<div class="device-code">
+												<code>{etaLogin.deviceCode}</code>
+												{#if etaLogin.verificationUrl}
+													<a href={etaLogin.verificationUrl} target="_blank" rel="noreferrer">
+														打开验证页面
+													</a>
+												{/if}
+											</div>
+										{/if}
+										{#if modelCatalog?.etaGateway.connectors.find((item) => item.id === etaLoginConnector)?.flow === 'api_key'}
+											<label class="model-field">
+												<span>API Key（只提交给 Eta gateway）</span>
+												<input
+													bind:value={etaLoginApiKey}
+													type="password"
+													autocomplete="new-password"
+													placeholder="不会保存到 Bili Eye"
+												/>
+											</label>
+										{/if}
+										<div class="model-test-row">
+											<button
+												class="secondary-action"
+												type="button"
+												disabled={etaConnectionBusy !== null}
+												onclick={pollEtaLogin}
+											>
+												<RefreshCwIcon />
+												检查状态
+											</button>
+											{#if modelCatalog?.etaGateway.connectors.find((item) => item.id === etaLoginConnector)?.flow === 'api_key'}
+												<button
+													class="primary-action"
+													type="button"
+													disabled={!etaLoginApiKey.trim() || etaConnectionBusy !== null}
+													onclick={submitEtaApiKey}
+												>
+													提交凭据
+												</button>
+											{/if}
+											<button class="text-action" type="button" onclick={cancelEtaLogin}>
+												取消
+											</button>
+										</div>
+									</div>
+								{/if}
 							{/if}
 
 							<section class="model-detail__section">
@@ -3524,6 +3670,109 @@
 		gap: 7px;
 	}
 
+	.eta-status-grid {
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		gap: 1px;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-card);
+		overflow: hidden;
+		background: var(--color-rule-2);
+	}
+
+	.eta-status-grid > div {
+		display: grid;
+		gap: 4px;
+		min-width: 0;
+		padding: 10px 11px;
+		background: var(--color-plate);
+	}
+
+	.eta-status-grid small {
+		color: var(--color-muted);
+		font-size: 0.66rem;
+	}
+
+	.eta-status-grid strong {
+		overflow-wrap: anywhere;
+		font-size: var(--text-xs);
+		font-weight: 650;
+	}
+
+	.eta-chain-note {
+		margin: 0;
+		padding: 9px 10px;
+		border-left: 2px solid var(--color-accent);
+		background: var(--color-paper-2);
+		color: var(--color-muted);
+		font-size: 0.7rem;
+		line-height: 1.55;
+	}
+
+	.eta-account-list,
+	.eta-connector-list {
+		display: grid;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-card);
+		overflow: hidden;
+	}
+
+	.eta-account-row {
+		display: grid;
+		grid-template-columns: 34px minmax(0, 1fr) auto auto auto auto;
+		align-items: center;
+		gap: 8px;
+		padding: 9px 10px;
+		border-bottom: 1px solid var(--color-rule-2);
+		background: var(--color-plate);
+	}
+
+	.eta-account-row:last-child {
+		border-bottom: 0;
+	}
+
+	.eta-account-row.is-disabled {
+		opacity: 0.7;
+	}
+
+	.eta-account-row__main {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.eta-account-row__main strong,
+	.eta-account-row__main small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.eta-account-row__main strong {
+		font-size: var(--text-sm);
+	}
+
+	.eta-account-row__main small {
+		color: var(--color-muted);
+		font-size: 0.68rem;
+	}
+
+	.eta-login-panel {
+		display: grid;
+		gap: 10px;
+		padding: 12px;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-card);
+		background: var(--color-paper-2);
+	}
+
+	.eta-login-panel p {
+		margin: 3px 0 0;
+		color: var(--color-muted);
+		font-size: var(--text-xs);
+		line-height: 1.5;
+	}
+
 	.model-confirm {
 		display: flex;
 		align-items: center;
@@ -3769,6 +4018,14 @@
 
 		.model-source-row__checked {
 			display: none;
+		}
+
+		.eta-status-grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.eta-account-row {
+			grid-template-columns: 32px minmax(0, 1fr) auto;
 		}
 
 		.preset-row {

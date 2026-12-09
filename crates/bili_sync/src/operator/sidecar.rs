@@ -86,13 +86,30 @@ impl OperatorSidecar {
             source.status_detail
         );
         ensure!(model.enabled, "模型已停用");
+        let (endpoint, api_key, source_label) = if source.kind == "eta_gateway" {
+            let adapter_url = std::env::var("BILI_EYE_OPERATOR_ETA_ADAPTER_URL").context(
+                "Eta Token Plan 生成需要本机 Eta adapter：设置 BILI_EYE_OPERATOR_ETA_ADAPTER_URL；\
+                 该 adapter 必须通过 token 保护的 model.stream/会话层调用 Eta，不得暴露 CPA /v1 key",
+            )?;
+            (
+                chat_completions_url(&adapter_url)?,
+                std::env::var("BILI_EYE_OPERATOR_ETA_ADAPTER_TOKEN").unwrap_or_default(),
+                "eta_gateway_adapter".to_string(),
+            )
+        } else {
+            (
+                chat_completions_url(&source.base_url)?,
+                api_key,
+                format!("model_service:{}", source.id),
+            )
+        };
         Ok(Self {
             provider: source.name.clone(),
             model: model.model_id.clone(),
-            endpoint: chat_completions_url(&source.base_url)?,
+            endpoint,
             api_key,
             headers: BTreeMap::new(),
-            source: format!("model_service:{}", source.id),
+            source: source_label,
             demo: false,
             client: build_client()?,
         })

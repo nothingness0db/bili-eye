@@ -1886,8 +1886,6 @@ async fn operator_sidecar(
     if let Some((source, model)) = model_services::resolve_model(db, source_id, model_id).await? {
         let api_key = if source.api_key_cipher.is_some() {
             model_services::decrypt_source_key(&source)?
-        } else if matches!(source.kind.as_str(), "eta_token_plan" | "codex" | "grok") {
-            model_services::eta_gateway_api_key().unwrap_or_default()
         } else {
             String::new()
         };

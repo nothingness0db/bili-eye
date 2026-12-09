@@ -842,17 +842,39 @@ export interface OperatorModelPreset {
 	name: string;
 	group: 'recommended' | 'subscription' | 'api_key' | 'custom';
 	description: string;
-	authMode: 'eta' | 'oauth' | 'api_key';
+	authMode: 'eta_gateway' | 'api_key';
 	icon: string;
 	baseUrl: string;
 	defaultModel: string;
 }
 
+export interface OperatorEtaConnector {
+	id: string;
+	name: string;
+	flow: string;
+}
+
+export interface OperatorEtaConnection {
+	id: string;
+	connector: string;
+	name: string;
+	status: OperatorModelSourceStatus;
+	detail: string;
+	enabled: boolean;
+}
+
 export interface OperatorEtaGateway {
 	available: boolean;
+	ready: boolean;
 	detail: string;
+	accountStatus: string;
+	quotaSummary: string;
 	deviceLoginSupported: boolean;
-	baseUrl: string | null;
+	connectors: OperatorEtaConnector[];
+	connections: OperatorEtaConnection[];
+	quota: Array<{ connectionId: string | null; summary: string }>;
+	models: OperatorDiscoverResponse['models'];
+	checkedAt: string | null;
 }
 
 export interface OperatorModel {
@@ -906,6 +928,7 @@ export interface OperatorDiscoverResponse {
 }
 
 export interface OperatorEtaLoginResponse {
+	id: string | null;
 	provider: string;
 	status: string;
 	message: string;

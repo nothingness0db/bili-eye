@@ -62,17 +62,31 @@ BILI_EYE_OPERATOR_API_KEY
 页面页头提供当前模型选择器和“模型服务”Sheet。桌面 Sheet 宽 860px，移动端全屏，列表和
 向导内容只在 Sheet 内部滚动。
 
-- 来源预设覆盖 Eta Token Plan；Codex、Grok；DeepSeek、Moonshot China、Moonshot
-  International、OpenRouter、Kimi for Coding、GLM Coding Plan CN/Global、Google AI
-  Studio、OpenCode Zen；以及自定义 OpenAI-compatible。
+- 推荐来源为“Eta Token Plan”。它来自外部 Eta gateway，不是 Bili Eye 自建网关；模型、
+  账号状态、配额和错误通过 Eta host 的 `llm` 资源实时同步。
+- Codex/Grok 订阅登录由 Eta gateway 的 `llm.loginStart/loginPoll` 管理。Bili Eye 只
+  透传 connector、设备码、登录状态和结果，不保存 Eta 上游账号 token。
+- 其他来源覆盖 DeepSeek、Moonshot China、Moonshot International、OpenRouter、Kimi
+  for Coding、GLM Coding Plan CN/Global、Google AI Studio、OpenCode Zen，以及自定义
+  OpenAI-compatible；这些 API key 由 Bili Eye 独立加密保存，不与 Eta Token Plan 混用。
 - 来源状态包括正常、限流、登录失效、错误、已停用、未连接和等待登录。
 - 模型发现优先请求 `/models`，失败时允许手填模型 ID。连接测试只做最小目录请求。
 - API key 使用 AES-256-GCM 加密后存入 SQLite，密钥文件位于隔离配置目录
   `operator/model-secrets.key`；API 只返回 `••••` 加末四位掩码。
 - 会话和任务分别保存模型来源、模型 ID 与显示名；会话选择优先于全局默认模型。
 - 未发现可用模型时，快捷操作页禁用发送并自动打开模型服务列表。
-- Eta Token Plan 直接检查本机 Eta gateway；Codex/Grok 设备码登录通过本机 Eta sidecar
-  RPC。Eta 不运行时保存 `auth_expired/unconnected` 和可操作错误，不伪造成功。
+- 完整请求链路为：Bili Eye Operator → 受 token 保护的 Eta adapter/agentd → Eta host
+  会话/model 层 → 注册为 `llm` 的 provider → CPA `/v1` → 订阅或上游 API。
+- Bili Eye 不读取 `llm/config.yaml` 的动态 access key，也不读取 CPA 账号 token。该 key
+  由 Eta host 随机生成并只用于本机 gateway 内部链路；复制到 Bili Eye 会绕过 Eta 的
+  账号状态、配额、撤销和审计边界。
+- 当前 Eta host 通用 wire 暴露 `llm.refresh/loginStart/loginPoll/loginSubmit/
+  loginCancel/setEnabled/remove` 和 `llm` 状态快照；`model.stream` 是 agent peer
+  handler，未列入通用 wire 操作。生成通过受 token 保护的 OpenAI-compatible adapter
+  接入：设置 `BILI_EYE_OPERATOR_ETA_ADAPTER_URL` 与可选
+  `BILI_EYE_OPERATOR_ETA_ADAPTER_TOKEN`，adapter 必须调用 Eta 的 model.stream/会话层。
+- Eta host 不可达、CPA 未就绪或 adapter 未配置时，接口返回具体不可用原因，不伪造模型、
+  登录或生成成功。
 
 ## 持久化
 
@@ -120,7 +134,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 
 - [移动端结果 Sheet](./assets/operator-workbench-mobile-results.png)
 - [全局快捷输入](./assets/operator-quick-input.png)
 - [1280×800 工作台](./assets/operator-workbench-1280x800.png)
+- [1500×900 工作台](./assets/operator-workbench-1500x900.png)
+- [1280×800 @125% 工作台](./assets/operator-workbench-125-percent.png)
 - [1440×900 模型服务](./assets/operator-model-services-1440x900.png)
+- [Eta Gateway 状态与账号](./assets/operator-eta-gateway-detail.png)
 - [模型服务暗色](./assets/operator-model-services-dark.png)
 - [添加来源第 1 步](./assets/operator-model-add-step-1.png)
 - [添加来源第 2 步](./assets/operator-model-add-step-2.png)
@@ -135,9 +152,9 @@ Playwright 在 1500×900 基准视口测得：
 | 1280×800 | 800 | 800 | 720 / 720 | 4 |
 | 1440×900 | 900 | 900 | 820 / 820 | 4 |
 | 1500×900 | 900 | 900 | 820 / 820 | 4 |
-| 1024×800（1280@125%） | 800 | 800 | 720 / 720 | 4 |
-| 1152×900（1440@125%） | 900 | 900 | 820 / 820 | 4 |
-| 1200×900（1500@125%） | 900 | 900 | 820 / 820 | 4 |
+| 1024×640（1280×800 @125%） | 640 | 640 | 560 / 560 | 4 |
+| 1152×720（1440×900 @125%） | 720 | 720 | 640 / 640 | 4 |
+| 1200×720（1500×900 @125%） | 720 | 720 | 640 / 640 | 4 |
 
 四个内部滚动区为任务列表、长对话列表、聊天流和结果栏；外层 `#main` 固定为
 `overflow:hidden`。52rem 以下任务和结果切换为 Sheet，主视图只保留对话与录入区。

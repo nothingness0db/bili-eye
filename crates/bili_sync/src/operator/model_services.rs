@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -33,9 +32,42 @@ pub struct ModelPreset {
 #[serde(rename_all = "camelCase")]
 pub struct EtaGatewayView {
     pub available: bool,
+    pub ready: bool,
     pub detail: String,
+    pub account_status: String,
+    pub quota_summary: String,
     pub device_login_supported: bool,
-    pub base_url: Option<String>,
+    pub connectors: Vec<EtaConnectorView>,
+    pub connections: Vec<EtaConnectionView>,
+    pub quota: Vec<EtaQuotaView>,
+    pub models: Vec<DiscoveredModel>,
+    pub checked_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaConnectorView {
+    pub id: String,
+    pub name: String,
+    pub flow: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaConnectionView {
+    pub id: String,
+    pub connector: String,
+    pub name: String,
+    pub status: String,
+    pub detail: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaQuotaView {
+    pub connection_id: Option<String>,
+    pub summary: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -168,9 +200,42 @@ pub struct AddSourceModelsRequest {
     pub default_model: Option<String>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaLoginStartRequest {
+    pub connector: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaLoginPollRequest {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaLoginSubmitRequest {
+    pub id: String,
+    pub api_key: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaConnectionRequest {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EtaConnectionEnabledRequest {
+    pub id: String,
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EtaLoginView {
+    pub id: Option<String>,
     pub provider: String,
     pub status: String,
     pub message: String,
@@ -182,33 +247,13 @@ pub struct EtaLoginView {
 pub fn presets() -> Vec<ModelPreset> {
     [
         (
-            "eta_token_plan",
+            "eta_gateway",
             "Eta Token Plan",
             "recommended",
-            "Eta 自有网关，一个密钥使用多个模型",
+            "外部 Eta gateway 统一管理 Codex/Grok 订阅、模型路由与配额",
+            "eta_gateway",
             "eta",
-            "eta",
-            "",
-            "",
-        ),
-        (
-            "codex",
-            "Codex",
-            "subscription",
-            "使用 Eta 的 Codex 订阅设备码登录",
-            "oauth",
-            "code",
-            "http://127.0.0.1:59844/v1",
-            "",
-        ),
-        (
-            "grok",
-            "Grok",
-            "subscription",
-            "使用 Eta 的 Grok 订阅设备码登录",
-            "oauth",
-            "sparkles",
-            "http://127.0.0.1:59844/v1",
+            "eta://gateway",
             "",
         ),
         (
@@ -333,6 +378,8 @@ pub fn preset(key: &str) -> Option<ModelPreset> {
 }
 
 pub async fn catalog(db: &DatabaseConnection) -> Result<ModelCatalogView> {
+    let eta_gateway = eta_gateway_status().await;
+    sync_eta_gateway_source(db, &eta_gateway).await?;
     let sources = operator_model_source::Entity::find()
         .order_by_asc(operator_model_source::Column::Id)
         .all(db)
@@ -342,11 +389,16 @@ pub async fn catalog(db: &DatabaseConnection) -> Result<ModelCatalogView> {
         .all(db)
         .await?;
     let default_model = resolve_default_model(db).await?;
+    let mut sources = sources
+        .iter()
+        .map(|source| source_view(source, &models))
+        .collect::<Vec<_>>();
+    sources.sort_by_key(|source| (source.kind != "eta_gateway", source.id));
     Ok(ModelCatalogView {
-        sources: sources.iter().map(|source| source_view(source, &models)).collect(),
+        sources,
         presets: presets(),
         default_model: default_model.as_ref().map(selection_view),
-        eta_gateway: eta_gateway_status().await,
+        eta_gateway,
     })
 }
 
@@ -370,33 +422,20 @@ pub async fn discover(req: DiscoverRequest) -> Result<DiscoverResponse> {
     } else {
         req.base_url
     };
-    if preset.auth_mode == "oauth" {
+    if preset.auth_mode == "eta_gateway" {
+        let gateway = eta_gateway_status().await;
         return Ok(DiscoverResponse {
-            success: false,
-            status: "auth_expired".to_string(),
-            message: "订阅来源需要先通过 Eta sidecar 完成设备码登录".to_string(),
-            models: Vec::new(),
-        });
-    }
-    if preset.auth_mode == "eta" && !eta_gateway_status().await.available {
-        return Ok(DiscoverResponse {
-            success: false,
-            status: "unconnected".to_string(),
-            message: "Eta 网关未运行；请先启动 Eta sidecar 或导入本机 provider".to_string(),
-            models: Vec::new(),
+            success: gateway.ready,
+            status: if gateway.ready { "ready" } else { "unconnected" }.to_string(),
+            message: gateway.detail,
+            models: gateway.models,
         });
     }
     if is_demo() {
         return Ok(demo_discovery(&preset, &req.model_id));
     }
     ensure_secure_base_url(&base_url)?;
-    let api_key = req.api_key.unwrap_or_else(|| {
-        if preset.auth_mode == "eta" {
-            eta_gateway_api_key().unwrap_or_default()
-        } else {
-            String::new()
-        }
-    });
+    let api_key = req.api_key.unwrap_or_default();
     let discovered = discover_models(&base_url, &api_key).await;
     match discovered {
         Ok(models) if !models.is_empty() => Ok(DiscoverResponse {
@@ -422,33 +461,21 @@ pub async fn discover(req: DiscoverRequest) -> Result<DiscoverResponse> {
 
 pub async fn create_source(db: &DatabaseConnection, req: CreateSourceRequest) -> Result<ModelSourceView> {
     let preset = preset(&req.preset_key).context("未知模型服务来源")?;
+    ensure!(
+        preset.auth_mode != "eta_gateway",
+        "Eta Token Plan 由外部 Eta gateway 自动同步，不能在 Bili Eye 重复创建"
+    );
     ensure_secure_base_url(&req.base_url)?;
     let models = normalize_models(&req.models);
-    ensure!(
-        !models.is_empty() || preset.auth_mode == "oauth" || preset.auth_mode == "eta",
-        "至少添加一个模型 ID"
-    );
+    ensure!(!models.is_empty(), "至少添加一个模型 ID");
     let now = Utc::now().naive_utc();
-    let effective_api_key = req.api_key.clone().filter(|key| !key.trim().is_empty()).or_else(|| {
-        matches!(preset.auth_mode.as_str(), "eta" | "oauth")
-            .then(eta_gateway_api_key)
-            .flatten()
-    });
+    let effective_api_key = req.api_key.clone().filter(|key| !key.trim().is_empty());
     let encrypted = effective_api_key
         .as_deref()
         .map(|key| SecretStore::load()?.encrypt(key.trim()))
         .transpose()?;
-    let oauth_without_session = preset.auth_mode == "oauth" && req.device_session.is_none();
     let (status, detail, enabled) = if is_demo() {
         ("ready".to_string(), "演示连接正常".to_string(), true)
-    } else if preset.auth_mode == "eta" && !eta_gateway_status().await.available {
-        ("unconnected".to_string(), "Eta 网关不可用".to_string(), false)
-    } else if oauth_without_session {
-        (
-            "auth_expired".to_string(),
-            "需要 Eta sidecar 设备码登录".to_string(),
-            false,
-        )
     } else {
         ("ready".to_string(), "已保存配置，等待检查".to_string(), true)
     };
@@ -505,6 +532,19 @@ pub async fn test_source(db: &DatabaseConnection, source_id: i64) -> Result<Disc
             status: "disabled".to_string(),
             message: "该模型来源已停用".to_string(),
             models: Vec::new(),
+        });
+    }
+    if source.kind == "eta_gateway" {
+        if !is_demo() {
+            let _ = eta_host_call("refresh", json!({})).await;
+        }
+        let gateway = eta_gateway_status().await;
+        sync_eta_gateway_source(db, &gateway).await?;
+        return Ok(DiscoverResponse {
+            success: gateway.ready,
+            status: if gateway.ready { "ready" } else { "unconnected" }.to_string(),
+            message: gateway.detail,
+            models: gateway.models,
         });
     }
     if is_demo() {
@@ -788,127 +828,68 @@ pub async fn resolve_model(
     Ok(source.filter(|source| source.enabled).zip(model))
 }
 
-pub async fn import_eta_providers(db: &DatabaseConnection) -> Result<Vec<ModelSourceView>> {
-    let value: Value =
-        serde_json::from_str(&std::fs::read_to_string(eta_config_path()).context("读取 Eta provider 配置失败")?)
-            .context("解析 Eta provider 配置失败")?;
-    let providers = value["providers"]
-        .as_array()
-        .context("Eta provider 配置缺少 providers")?;
-    let store = SecretStore::load()?;
-    let now = Utc::now().naive_utc();
-    let mut imported = Vec::new();
-    for provider in providers {
-        let provider_id = provider["id"].as_str().unwrap_or("eta-provider");
-        let name = provider["name"].as_str().unwrap_or(provider_id);
-        let base_url = provider["baseUrl"].as_str().unwrap_or_default();
-        let api_key = provider["apiKey"].as_str().unwrap_or_default();
-        if base_url.is_empty() || api_key.is_empty() {
-            continue;
-        }
-        let existing = operator_model_source::Entity::find()
-            .filter(operator_model_source::Column::BaseUrl.eq(base_url))
-            .filter(operator_model_source::Column::ImportedFromEta.eq(true))
-            .one(db)
-            .await?;
-        let source = if let Some(existing) = existing {
-            existing
-        } else {
-            let (cipher, suffix) = store.encrypt(api_key)?;
-            operator_model_source::ActiveModel {
-                id: Default::default(),
-                kind: Set("custom_openai".to_string()),
-                name: Set(format!("Eta · {name}")),
-                base_url: Set(base_url.trim_end_matches('/').to_string()),
-                api_key_cipher: Set(Some(cipher)),
-                secret_suffix: Set(Some(suffix)),
-                status: Set("ready".to_string()),
-                status_detail: Set("已从本机 Eta provider 导入".to_string()),
-                quota_summary: Set("Eta provider".to_string()),
-                last_checked_at: Set(None),
-                enabled: Set(true),
-                imported_from_eta: Set(true),
-                device_session_json: Set(None),
-                created_at: Set(now),
-                updated_at: Set(now),
-            }
-            .insert(db)
-            .await?
-        };
-        if let Some(models) = provider["models"].as_array() {
-            for model in models {
-                let Some(model_id) = model["id"].as_str().or_else(|| model.as_str()) else {
-                    continue;
-                };
-                let display_name = model["name"].as_str().unwrap_or(model_id);
-                insert_model(
-                    db,
-                    source.id,
-                    ModelInsert {
-                        model_id,
-                        display_name,
-                        context_window: model["contextWindow"].as_i64(),
-                        max_tokens: model["maxTokens"].as_i64(),
-                        discovered: true,
-                        default_model: None,
-                    },
-                )
-                .await?;
-            }
-        }
-        imported.push(source_detail(db, source.id).await?);
+pub async fn eta_refresh(db: &DatabaseConnection) -> Result<EtaGatewayView> {
+    if !is_demo() {
+        eta_host_call("refresh", json!({})).await?;
     }
-    Ok(imported)
+    let gateway = eta_gateway_status().await;
+    sync_eta_gateway_source(db, &gateway).await?;
+    Ok(gateway)
 }
 
-pub async fn login_start(db: &DatabaseConnection, source_id: i64) -> Result<EtaLoginView> {
-    let source = operator_model_source::Entity::find_by_id(source_id)
-        .one(db)
-        .await?
-        .with_context(|| format!("模型服务 {source_id} 不存在"))?;
-    ensure!(
-        matches!(source.kind.as_str(), "codex" | "grok"),
-        "该来源不支持设备码登录"
-    );
-    ensure!(!is_demo(), "演示环境未连接 Eta sidecar，无法发起设备码登录");
-    let provider = source.kind.clone();
-    let value = eta_host_call("loginStart", json!({"provider": provider})).await?;
-    operator_model_source::ActiveModel {
-        id: Set(source.id),
-        device_session_json: Set(Some(value.clone())),
-        status: Set("needs_login".to_string()),
-        status_detail: Set("等待完成设备码登录".to_string()),
-        updated_at: Set(Utc::now().naive_utc()),
-        ..Default::default()
-    }
-    .update(db)
-    .await?;
-    Ok(parse_login_view(&provider, value, "等待登录"))
+pub async fn eta_login_start(req: EtaLoginStartRequest) -> Result<EtaLoginView> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    let connector = req.connector.trim();
+    ensure!(!connector.is_empty(), "connector 不能为空");
+    let value = eta_host_call("loginStart", json!({"connector": connector})).await?;
+    Ok(parse_login_view(connector, value, "等待设备码登录"))
 }
 
-pub async fn login_poll(db: &DatabaseConnection, source_id: i64) -> Result<EtaLoginView> {
-    let source = operator_model_source::Entity::find_by_id(source_id)
-        .one(db)
-        .await?
-        .with_context(|| format!("模型服务 {source_id} 不存在"))?;
-    ensure!(!is_demo(), "演示环境未连接 Eta sidecar，无法检查设备码登录");
-    let provider = source.kind.clone();
-    let session = source.device_session_json.clone().unwrap_or_else(|| json!({}));
-    let value = eta_host_call("loginPoll", json!({"provider": provider, "session": session})).await?;
-    let view = parse_login_view(&provider, value.clone(), "检查登录状态");
-    if view.status == "complete" {
-        operator_model_source::ActiveModel {
-            id: Set(source.id),
-            status: Set("ready".to_string()),
-            status_detail: Set("设备码登录完成".to_string()),
-            enabled: Set(true),
-            updated_at: Set(Utc::now().naive_utc()),
-            ..Default::default()
-        }
-        .update(db)
-        .await?;
-    }
-    Ok(view)
+pub async fn eta_login_poll(req: EtaLoginPollRequest) -> Result<EtaLoginView> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    let id = req.id.trim();
+    ensure!(!id.is_empty(), "登录 ID 不能为空");
+    let value = eta_host_call("loginPoll", json!({"id": id})).await?;
+    Ok(parse_login_view("eta_gateway", value, "检查登录状态"))
+}
+
+pub async fn eta_login_submit(req: EtaLoginSubmitRequest) -> Result<EtaLoginView> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    let id = req.id.trim();
+    let api_key = req.api_key.trim();
+    ensure!(!id.is_empty(), "登录 ID 不能为空");
+    ensure!(!api_key.is_empty(), "API key 不能为空");
+    let value = eta_host_call("loginSubmit", json!({"id": id, "apiKey": api_key})).await?;
+    Ok(parse_login_view("eta_gateway", value, "正在提交凭据"))
+}
+
+pub async fn eta_login_cancel(req: EtaConnectionRequest) -> Result<bool> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    let id = req.id.trim();
+    ensure!(!id.is_empty(), "登录 ID 不能为空");
+    eta_host_call("loginCancel", json!({"id": id})).await?;
+    Ok(true)
+}
+
+pub async fn eta_set_connection_enabled(
+    db: &DatabaseConnection,
+    req: EtaConnectionEnabledRequest,
+) -> Result<EtaGatewayView> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    ensure!(!req.id.trim().is_empty(), "连接 ID 不能为空");
+    eta_host_call("setEnabled", json!({"id": req.id.trim(), "enabled": req.enabled})).await?;
+    let gateway = eta_gateway_status().await;
+    sync_eta_gateway_source(db, &gateway).await?;
+    Ok(gateway)
+}
+
+pub async fn eta_remove_connection(db: &DatabaseConnection, req: EtaConnectionRequest) -> Result<EtaGatewayView> {
+    ensure!(!is_demo(), "演示环境未连接 Eta gateway");
+    ensure!(!req.id.trim().is_empty(), "连接 ID 不能为空");
+    eta_host_call("remove", json!({"id": req.id.trim()})).await?;
+    let gateway = eta_gateway_status().await;
+    sync_eta_gateway_source(db, &gateway).await?;
+    Ok(gateway)
 }
 
 pub fn selection_view((source, model): &(operator_model_source::Model, operator_model::Model)) -> ModelSelectionView {
@@ -1082,91 +1063,41 @@ async fn discover_models(base_url: &str, api_key: &str) -> Result<Vec<Discovered
 }
 
 async fn eta_gateway_status() -> EtaGatewayView {
-    let Some(config) = eta_gateway_config() else {
-        return EtaGatewayView {
-            available: false,
-            detail: "未发现 Eta 本地网关配置".to_string(),
-            device_login_supported: false,
-            base_url: None,
-        };
-    };
     if is_demo() {
+        return demo_eta_gateway_status();
+    }
+    let checked_at = Some(Utc::now().to_rfc3339());
+    if eta_agent_config().is_none() {
         return EtaGatewayView {
             available: false,
-            detail: "演示环境未连接 Eta 网关".to_string(),
+            ready: false,
+            detail: "未检测到运行中的 Eta host；Eta Token Plan 不可用".to_string(),
+            account_status: "未连接".to_string(),
+            quota_summary: "无额度信息".to_string(),
             device_login_supported: false,
-            base_url: Some(config.base_url),
+            connectors: Vec::new(),
+            connections: Vec::new(),
+            quota: Vec::new(),
+            models: Vec::new(),
+            checked_at,
         };
     }
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build();
-    let Ok(client) = client else {
-        return EtaGatewayView {
-            available: false,
-            detail: "无法创建 Eta 网关检查客户端".to_string(),
-            device_login_supported: false,
-            base_url: Some(config.base_url),
-        };
-    };
-    let mut request = client.get(format!("{}/v1/models", config.base_url));
-    if let Some(api_key) = config.api_key {
-        request = request.bearer_auth(api_key);
-    }
-    match request.send().await {
-        Ok(response) => EtaGatewayView {
-            available: response.status().is_success(),
-            detail: if response.status().is_success() {
-                "Eta 本地网关可用".to_string()
-            } else {
-                format!("Eta 网关返回 HTTP {}", response.status().as_u16())
-            },
-            device_login_supported: eta_agent_config().is_some(),
-            base_url: Some(config.base_url),
-        },
+    match eta_host_subscribe("llm").await {
+        Ok(snapshot) => parse_eta_gateway_snapshot(&snapshot, checked_at),
         Err(error) => EtaGatewayView {
             available: false,
-            detail: format!("Eta 本地网关不可达：{error}"),
-            device_login_supported: eta_agent_config().is_some(),
-            base_url: Some(config.base_url),
+            ready: false,
+            detail: format!("读取 Eta llm 状态失败：{error}"),
+            account_status: "状态不可用".to_string(),
+            quota_summary: "无额度信息".to_string(),
+            device_login_supported: false,
+            connectors: Vec::new(),
+            connections: Vec::new(),
+            quota: Vec::new(),
+            models: Vec::new(),
+            checked_at,
         },
     }
-}
-
-struct EtaGatewayConfig {
-    base_url: String,
-    api_key: Option<String>,
-}
-
-fn eta_gateway_config() -> Option<EtaGatewayConfig> {
-    let raw = std::fs::read_to_string(dirs::home_dir()?.join(".eta").join("llm").join("config.yaml")).ok()?;
-    let mut host = None;
-    let mut port = None;
-    let mut api_key = None;
-    let mut in_api_keys = false;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed == "api-keys:" {
-            in_api_keys = true;
-            continue;
-        }
-        if in_api_keys {
-            if let Some(value) = trimmed.strip_prefix("- ") {
-                api_key = Some(value.trim().to_string());
-                in_api_keys = false;
-            } else if !trimmed.is_empty() {
-                in_api_keys = false;
-            }
-        }
-        if let Some(value) = trimmed.strip_prefix("host:") {
-            host = Some(value.trim().trim_matches('"').to_string());
-        }
-        if let Some(value) = trimmed.strip_prefix("port:") {
-            port = Some(value.trim().parse::<u16>().ok()?);
-        }
-    }
-    Some(EtaGatewayConfig {
-        base_url: format!("http://{}:{}", host?, port?),
-        api_key,
-    })
 }
 
 struct EtaAgentConfig {
@@ -1185,6 +1116,317 @@ fn eta_agent_config() -> Option<EtaAgentConfig> {
         endpoint: format!("ws://{host}:{port}/ws"),
         token,
     })
+}
+
+fn parse_eta_gateway_snapshot(snapshot: &Value, checked_at: Option<String>) -> EtaGatewayView {
+    let sections = snapshot.get("sections").unwrap_or(snapshot);
+    let accounts = sections.get("accounts").unwrap_or(&Value::Null);
+    let available = accounts["ready"].as_bool().unwrap_or(false);
+    let connectors = accounts["connectors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|connector| {
+            let id = connector["id"].as_str()?.trim().to_string();
+            if id.is_empty() {
+                return None;
+            }
+            Some(EtaConnectorView {
+                name: connector["name"].as_str().unwrap_or(&id).to_string(),
+                flow: connector["flow"].as_str().unwrap_or("unknown").to_string(),
+                id,
+            })
+        })
+        .collect::<Vec<_>>();
+    let connections = accounts["connections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_eta_connection)
+        .collect::<Vec<_>>();
+    let quota = sections["quota"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_eta_quota)
+        .collect::<Vec<_>>();
+    let models = sections["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(parse_eta_model)
+        .collect::<Vec<_>>();
+    let ready_count = connections.iter().filter(|item| item.status == "ready").count();
+    let problem_count = connections
+        .iter()
+        .filter(|item| matches!(item.status.as_str(), "auth_expired" | "error" | "rate_limited"))
+        .count();
+    let account_status = if connections.is_empty() {
+        "未连接模型账号".to_string()
+    } else if problem_count == 0 {
+        format!("{} 个连接正常", connections.len())
+    } else {
+        format!("{ready_count} 个连接正常，{problem_count} 个需要处理")
+    };
+    let quota_summary = if quota.is_empty() {
+        "Eta 未提供额度摘要".to_string()
+    } else {
+        quota
+            .iter()
+            .take(2)
+            .map(|item| item.summary.clone())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let ready = available && !models.is_empty() && connections.iter().any(|item| item.enabled);
+    let detail = if !available {
+        "Eta host 已连接，但 CPA gateway 尚未就绪".to_string()
+    } else if connections.is_empty() {
+        "Eta gateway 已就绪，但尚未连接模型账号".to_string()
+    } else if models.is_empty() {
+        "Eta 已连接账号，但尚未发现可用模型".to_string()
+    } else if problem_count > 0 {
+        format!("外部 Eta gateway 可用；{account_status}")
+    } else {
+        "外部 Eta gateway 正常；模型目录与额度由 Eta 透传".to_string()
+    };
+    EtaGatewayView {
+        available,
+        ready,
+        detail,
+        account_status,
+        quota_summary,
+        device_login_supported: connectors.iter().any(|item| item.flow == "oauth_device"),
+        connectors,
+        connections,
+        quota,
+        models,
+        checked_at,
+    }
+}
+
+fn parse_eta_connection(connection: &Value) -> Option<EtaConnectionView> {
+    let id = connection["id"]
+        .as_str()
+        .or_else(|| connection["connectionId"].as_str())?
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let connector = connection["connector"]
+        .as_str()
+        .or_else(|| connection["connectorId"].as_str())
+        .or_else(|| connection["provider"].as_str())
+        .unwrap_or("eta")
+        .to_string();
+    let status = eta_connection_status(&connection["status"]);
+    let detail = connection["detail"]
+        .as_str()
+        .or_else(|| connection["message"].as_str())
+        .or_else(|| connection["statusDetail"].as_str())
+        .or_else(|| connection["email"].as_str())
+        .unwrap_or_else(|| eta_connection_status_label(&status))
+        .to_string();
+    let enabled = connection["enabled"].as_bool().unwrap_or(status != "disabled");
+    Some(EtaConnectionView {
+        name: connection["name"]
+            .as_str()
+            .or_else(|| connection["label"].as_str())
+            .or_else(|| connection["account"].as_str())
+            .unwrap_or(&id)
+            .to_string(),
+        id,
+        connector,
+        status,
+        detail,
+        enabled,
+    })
+}
+
+fn parse_eta_quota(item: &Value) -> Option<EtaQuotaView> {
+    let summary = if let Some(summary) = item.as_str() {
+        summary.trim().to_string()
+    } else if let Some(summary) = item["summary"].as_str().or_else(|| item["label"].as_str()) {
+        summary.trim().to_string()
+    } else {
+        let mut parts = Vec::new();
+        for key in ["plan", "remaining", "limit", "used", "unit", "detail"] {
+            if let Some(value) = item.get(key).and_then(scalar_text) {
+                parts.push(format!("{key}: {value}"));
+            }
+        }
+        parts.join(" · ")
+    };
+    if summary.is_empty() {
+        return None;
+    }
+    Some(EtaQuotaView {
+        connection_id: item["connectionId"].as_str().map(ToOwned::to_owned),
+        summary,
+    })
+}
+
+fn parse_eta_model(model: &Value) -> Option<DiscoveredModel> {
+    let id = model["id"]
+        .as_str()
+        .or_else(|| model["modelId"].as_str())
+        .or_else(|| model.as_str())?
+        .trim()
+        .to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let provider = model["provider"]
+        .as_str()
+        .or_else(|| model["providerId"].as_str())
+        .unwrap_or("eta");
+    let model_id = if id.starts_with(&format!("{provider}/")) || provider == "eta" {
+        id.clone()
+    } else {
+        format!("{provider}/{id}")
+    };
+    Some(DiscoveredModel {
+        display_name: model["name"].as_str().unwrap_or(&id).to_string(),
+        context_window: model["contextWindow"]
+            .as_i64()
+            .or_else(|| model["context_window"].as_i64()),
+        max_tokens: model["maxTokens"].as_i64().or_else(|| model["max_tokens"].as_i64()),
+        model_id,
+    })
+}
+
+fn scalar_text(value: &Value) -> Option<String> {
+    if let Some(value) = value.as_str() {
+        return Some(value.to_string());
+    }
+    if let Some(value) = value.as_i64() {
+        return Some(value.to_string());
+    }
+    if let Some(value) = value.as_f64() {
+        return Some(value.to_string());
+    }
+    value.as_bool().map(|value| value.to_string())
+}
+
+fn eta_connection_status(value: &Value) -> String {
+    let raw = value
+        .as_str()
+        .or_else(|| value["value"].as_str())
+        .or_else(|| value["status"].as_str())
+        .or_else(|| value["state"].as_str())
+        .unwrap_or("unconnected");
+    match raw.to_ascii_lowercase().as_str() {
+        "ready" | "connected" | "logged_in" | "succeeded" | "active" | "ok" => "ready",
+        "rate_limited" | "quota_exceeded" => "rate_limited",
+        "expired" | "auth_expired" | "logged_out" | "invalid" | "needs_login" => "auth_expired",
+        "disabled" | "paused" => "disabled",
+        _ => "error",
+    }
+    .to_string()
+}
+
+fn eta_connection_status_label(status: &str) -> &'static str {
+    match status {
+        "ready" => "连接正常",
+        "rate_limited" => "额度受限",
+        "auth_expired" => "登录失效",
+        "disabled" => "已停用",
+        _ => "连接异常",
+    }
+}
+
+async fn sync_eta_gateway_source(db: &DatabaseConnection, gateway: &EtaGatewayView) -> Result<()> {
+    let now = Utc::now().naive_utc();
+    let status = if gateway.ready {
+        "ready"
+    } else if gateway.available {
+        "unconnected"
+    } else {
+        "error"
+    };
+    let existing = operator_model_source::Entity::find()
+        .filter(operator_model_source::Column::Kind.is_in(["eta_gateway", "eta_token_plan"]))
+        .order_by_asc(operator_model_source::Column::Id)
+        .one(db)
+        .await?;
+    let source = if let Some(existing) = existing {
+        operator_model_source::ActiveModel {
+            id: Set(existing.id),
+            kind: Set("eta_gateway".to_string()),
+            name: Set("Eta Token Plan".to_string()),
+            base_url: Set("eta://gateway".to_string()),
+            api_key_cipher: Set(None),
+            secret_suffix: Set(None),
+            status: Set(status.to_string()),
+            status_detail: Set(gateway.detail.clone()),
+            quota_summary: Set(gateway.quota_summary.clone()),
+            last_checked_at: Set(Some(now)),
+            enabled: Set(gateway.ready),
+            imported_from_eta: Set(false),
+            device_session_json: Set(None),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .update(db)
+        .await?
+    } else {
+        operator_model_source::ActiveModel {
+            id: Default::default(),
+            kind: Set("eta_gateway".to_string()),
+            name: Set("Eta Token Plan".to_string()),
+            base_url: Set("eta://gateway".to_string()),
+            api_key_cipher: Set(None),
+            secret_suffix: Set(None),
+            status: Set(status.to_string()),
+            status_detail: Set(gateway.detail.clone()),
+            quota_summary: Set(gateway.quota_summary.clone()),
+            last_checked_at: Set(Some(now)),
+            enabled: Set(gateway.ready),
+            imported_from_eta: Set(false),
+            device_session_json: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(db)
+        .await?
+    };
+    let current_default = operator_model::Entity::find()
+        .filter(operator_model::Column::IsDefault.eq(true))
+        .one(db)
+        .await?;
+    let preferred_default = current_default
+        .as_ref()
+        .filter(|model| model.source_id == source.id)
+        .map(|model| model.model_id.clone())
+        .filter(|model_id| gateway.models.iter().any(|model| &model.model_id == model_id))
+        .or_else(|| {
+            current_default
+                .is_none()
+                .then(|| gateway.models.first())
+                .flatten()
+                .map(|model| model.model_id.clone())
+        });
+    operator_model::Entity::delete_many()
+        .filter(operator_model::Column::SourceId.eq(source.id))
+        .exec(db)
+        .await?;
+    for model in &gateway.models {
+        insert_model(
+            db,
+            source.id,
+            ModelInsert {
+                model_id: &model.model_id,
+                display_name: &model.display_name,
+                context_window: model.context_window,
+                max_tokens: model.max_tokens,
+                discovered: true,
+                default_model: preferred_default.as_deref(),
+            },
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn eta_host_call(action: &str, args: Value) -> Result<Value> {
@@ -1234,25 +1476,64 @@ async fn eta_host_call(action: &str, args: Value) -> Result<Value> {
     }
 }
 
+async fn eta_host_subscribe(target: &str) -> Result<Value> {
+    let config = eta_agent_config().context("未检测到运行中的 Eta host")?;
+    let mut request = config.endpoint.into_client_request()?;
+    request.headers_mut().insert(
+        "Authorization",
+        HeaderValue::from_str(&format!("Bearer {}", config.token))?,
+    );
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .context("连接 Eta host 失败")?;
+    socket
+        .send(Message::Text(
+            json!({"op": "subscribe", "target": target}).to_string().into(),
+        ))
+        .await?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let message = tokio::time::timeout_at(deadline, socket.next())
+            .await
+            .context("等待 Eta llm 状态超时")?
+            .context("Eta host 连接已关闭")??;
+        let Message::Text(text) = message else {
+            continue;
+        };
+        let value: Value = serde_json::from_str(text.as_ref()).context("解析 Eta llm 状态失败")?;
+        if value["type"] == "error" {
+            bail!("Eta host 返回错误：{}", value["message"].as_str().unwrap_or("未知错误"));
+        }
+        if value["type"] == "state" && value["target"] == target {
+            let _ = socket.close(None).await;
+            return Ok(value["snapshot"].clone());
+        }
+    }
+}
+
 fn parse_login_view(provider: &str, value: Value, default_message: &str) -> EtaLoginView {
-    let status = value["status"]
+    let login = value.get("login").unwrap_or(&value);
+    let status = login["status"]
         .as_str()
-        .or_else(|| value["state"].as_str())
+        .or_else(|| login["state"].as_str())
         .unwrap_or("pending")
         .to_string();
     EtaLoginView {
+        id: login["id"].as_str().map(ToOwned::to_owned),
         provider: provider.to_string(),
         status,
-        message: value["message"].as_str().unwrap_or(default_message).to_string(),
-        device_code: value["user_code"]
+        message: login["message"].as_str().unwrap_or(default_message).to_string(),
+        device_code: login["user_code"]
             .as_str()
-            .or_else(|| value["deviceCode"].as_str())
+            .or_else(|| login["userCode"].as_str())
+            .or_else(|| login["deviceCode"].as_str())
             .map(ToOwned::to_owned),
-        verification_url: value["verification_uri"]
+        verification_url: login["verification_uri"]
             .as_str()
-            .or_else(|| value["verificationUrl"].as_str())
+            .or_else(|| login["verificationUri"].as_str())
+            .or_else(|| login["verificationUrl"].as_str())
             .map(ToOwned::to_owned),
-        session: Some(value),
+        session: None,
     }
 }
 
@@ -1294,23 +1575,90 @@ pub fn decrypt_source_key(source: &operator_model_source::Model) -> Result<Strin
     SecretStore::load()?.decrypt(cipher)
 }
 
-pub fn eta_gateway_api_key() -> Option<String> {
-    eta_gateway_config()?.api_key
-}
-
-fn eta_config_path() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".eta")
-        .join("config.json")
-}
-
 pub fn is_demo() -> bool {
     std::env::var("BILI_EYE_OPERATOR_DEMO").as_deref() == Ok("1")
 }
 
+fn demo_eta_gateway_status() -> EtaGatewayView {
+    EtaGatewayView {
+        available: true,
+        ready: true,
+        detail: "外部 Eta gateway 正常；Codex 已连接，Grok 登录需要处理".to_string(),
+        account_status: "1 个连接正常，1 个需要处理".to_string(),
+        quota_summary: "Codex 剩余 78% · Grok 登录失效".to_string(),
+        device_login_supported: true,
+        connectors: vec![
+            EtaConnectorView {
+                id: "codex".to_string(),
+                name: "Codex".to_string(),
+                flow: "oauth_device".to_string(),
+            },
+            EtaConnectorView {
+                id: "xai".to_string(),
+                name: "Grok".to_string(),
+                flow: "oauth_device".to_string(),
+            },
+            EtaConnectorView {
+                id: "gemini".to_string(),
+                name: "Google AI Studio".to_string(),
+                flow: "api_key".to_string(),
+            },
+        ],
+        connections: vec![
+            EtaConnectionView {
+                id: "demo-codex".to_string(),
+                connector: "codex".to_string(),
+                name: "Codex Pro".to_string(),
+                status: "ready".to_string(),
+                detail: "订阅有效，设备登录正常".to_string(),
+                enabled: true,
+            },
+            EtaConnectionView {
+                id: "demo-grok".to_string(),
+                connector: "xai".to_string(),
+                name: "Grok".to_string(),
+                status: "auth_expired".to_string(),
+                detail: "登录已失效，需要在 Eta gateway 重新登录".to_string(),
+                enabled: false,
+            },
+        ],
+        quota: vec![
+            EtaQuotaView {
+                connection_id: Some("demo-codex".to_string()),
+                summary: "Codex 剩余 78%".to_string(),
+            },
+            EtaQuotaView {
+                connection_id: Some("demo-grok".to_string()),
+                summary: "Grok 登录失效".to_string(),
+            },
+        ],
+        models: vec![
+            DiscoveredModel {
+                model_id: "openai/gpt-5.2-codex".to_string(),
+                display_name: "GPT-5.2 Codex".to_string(),
+                context_window: Some(272_000),
+                max_tokens: Some(16_000),
+            },
+            DiscoveredModel {
+                model_id: "xai/grok-4".to_string(),
+                display_name: "Grok 4".to_string(),
+                context_window: Some(256_000),
+                max_tokens: Some(16_000),
+            },
+            DiscoveredModel {
+                model_id: "gemini/gemini-2.5-pro".to_string(),
+                display_name: "Gemini 2.5 Pro".to_string(),
+                context_window: Some(1_000_000),
+                max_tokens: Some(32_000),
+            },
+        ],
+        checked_at: Some(Utc::now().to_rfc3339()),
+    }
+}
+
 fn demo_discovery(preset: &ModelPreset, manual_model: &str) -> DiscoverResponse {
     let models = match preset.key.as_str() {
+        "eta_gateway" => vec!["openai/gpt-5.2-codex", "xai/grok-4"],
         "deepseek" => vec!["deepseek-chat", "deepseek-reasoner"],
         "moonshot_cn" | "moonshot_intl" => vec!["moonshot-v1-8k", "kimi-k2"],
         "google_ai" => vec!["gemini-2.5-pro", "gemini-2.5-flash"],
@@ -1343,9 +1691,7 @@ mod tests {
     fn presets_cover_required_sources() {
         let keys = presets().into_iter().map(|preset| preset.key).collect::<Vec<_>>();
         for required in [
-            "eta_token_plan",
-            "codex",
-            "grok",
+            "eta_gateway",
             "deepseek",
             "moonshot_cn",
             "moonshot_intl",
@@ -1359,6 +1705,94 @@ mod tests {
         ] {
             assert!(keys.iter().any(|key| key == required), "missing {required}");
         }
+        assert!(!keys.iter().any(|key| key == "codex"));
+        assert!(!keys.iter().any(|key| key == "grok"));
+    }
+
+    #[test]
+    fn eta_snapshot_exposes_typed_account_and_model_status() {
+        let view = parse_eta_gateway_snapshot(
+            &json!({
+                "sections": {
+                    "accounts": {
+                        "ready": true,
+                        "connectors": [{
+                            "id": "codex",
+                            "name": "Codex",
+                            "flow": "oauth_device"
+                        }],
+                        "connections": [{
+                            "id": "connection-1",
+                            "connector": "codex",
+                            "name": "Codex Pro",
+                            "status": "ready",
+                            "enabled": true
+                        }]
+                    },
+                    "models": [{
+                        "provider": "openai",
+                        "id": "gpt-5.2-codex",
+                        "name": "GPT-5.2 Codex",
+                        "contextWindow": 272000,
+                        "maxTokens": 16000
+                    }],
+                    "quota": [{
+                        "connectionId": "connection-1",
+                        "plan": "Pro",
+                        "remaining": 78,
+                        "unit": "%"
+                    }]
+                }
+            }),
+            Some("2026-12-09T00:00:00Z".to_string()),
+        );
+        assert!(view.available);
+        assert!(view.ready);
+        assert_eq!(view.connections.len(), 1);
+        assert_eq!(view.models[0].model_id, "openai/gpt-5.2-codex");
+        assert!(view.quota_summary.contains("remaining"));
+        assert!(!serde_json::to_string(&view).unwrap().contains("apiKey"));
+    }
+
+    #[test]
+    fn disconnected_eta_snapshot_is_not_selectable() {
+        let view = parse_eta_gateway_snapshot(
+            &json!({
+                "sections": {
+                    "accounts": {
+                        "ready": false,
+                        "connectors": [],
+                        "connections": []
+                    },
+                    "models": [],
+                    "quota": []
+                }
+            }),
+            None,
+        );
+        assert!(!view.available);
+        assert!(!view.ready);
+        assert_eq!(view.account_status, "未连接模型账号");
+    }
+
+    #[test]
+    fn eta_login_view_does_not_echo_gateway_secrets() {
+        let view = parse_login_view(
+            "codex",
+            json!({
+                "login": {
+                    "id": "login-1",
+                    "status": "pending",
+                    "userCode": "ABCD-EFGH",
+                    "access_token": "secret-token-must-not-leak"
+                }
+            }),
+            "等待登录",
+        );
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert_eq!(view.id.as_deref(), Some("login-1"));
+        assert_eq!(view.device_code.as_deref(), Some("ABCD-EFGH"));
+        assert!(!serialized.contains("secret-token-must-not-leak"));
     }
 
     #[test]
