@@ -745,9 +745,9 @@ mod tests {
         assert_eq!(json["data"]["submission"].as_array().unwrap().len(), 1);
         assert_eq!(json["data"]["hidden_submission"][0]["id"], 2);
 
-        // 回滚 Operator 与隐藏标记迁移，投稿来源本体保留；重新升级后默认恢复可见。
-        Migrator::down(&db, Some(2)).await?;
-        Migrator::up(&db, Some(2)).await?;
+        // 回滚模型服务、Operator 与隐藏标记迁移，投稿来源本体保留；重新升级后默认恢复可见。
+        Migrator::down(&db, Some(3)).await?;
+        Migrator::up(&db, Some(3)).await?;
         assert_eq!(submission::Entity::find().count(&db).await?, 2);
         assert!(!submission::Entity::find_by_id(2).one(&db).await?.unwrap().hidden);
         db.close().await?;

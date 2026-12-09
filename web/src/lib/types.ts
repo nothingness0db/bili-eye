@@ -708,6 +708,9 @@ export interface OperatorConversationSummary {
 	status: string;
 	summary: string;
 	taskId: number | null;
+	modelSourceId: number | null;
+	modelId: string | null;
+	modelName: string | null;
 	updatedAt: string;
 	lastMessageAt: string;
 }
@@ -721,6 +724,9 @@ export interface OperatorTaskSummary {
 	goal: string;
 	folderId: number | null;
 	folderName: string | null;
+	modelSourceId: number | null;
+	modelId: string | null;
+	modelName: string | null;
 	updatedAt: string;
 	lastRunAt: string | null;
 }
@@ -820,7 +826,92 @@ export interface OperatorConversationDetail {
 	approvals: OperatorApproval[];
 	artifacts: OperatorArtifact[];
 	sidecar: OperatorSidecarStatus;
+	currentModel: OperatorModelSelection | null;
 	riskCooldownSeconds: number;
+}
+
+export interface OperatorModelSelection {
+	sourceId: number;
+	sourceName: string;
+	modelId: string;
+	modelName: string;
+}
+
+export interface OperatorModelPreset {
+	key: string;
+	name: string;
+	group: 'recommended' | 'subscription' | 'api_key' | 'custom';
+	description: string;
+	authMode: 'eta' | 'oauth' | 'api_key';
+	icon: string;
+	baseUrl: string;
+	defaultModel: string;
+}
+
+export interface OperatorEtaGateway {
+	available: boolean;
+	detail: string;
+	deviceLoginSupported: boolean;
+	baseUrl: string | null;
+}
+
+export interface OperatorModel {
+	id: number;
+	modelId: string;
+	displayName: string;
+	contextWindow: number | null;
+	maxTokens: number | null;
+	enabled: boolean;
+	isDefault: boolean;
+	discovered: boolean;
+}
+
+export type OperatorModelSourceStatus =
+	'ready' | 'rate_limited' | 'auth_expired' | 'error' | 'disabled' | 'unconnected' | 'needs_login';
+
+export interface OperatorModelSource {
+	id: number;
+	kind: string;
+	name: string;
+	baseUrl: string;
+	status: OperatorModelSourceStatus;
+	statusDetail: string;
+	quotaSummary: string;
+	lastCheckedAt: string | null;
+	enabled: boolean;
+	importedFromEta: boolean;
+	maskedSecret: string | null;
+	modelCount: number;
+	defaultModel: string | null;
+	models: OperatorModel[];
+}
+
+export interface OperatorModelCatalog {
+	sources: OperatorModelSource[];
+	presets: OperatorModelPreset[];
+	defaultModel: OperatorModelSelection | null;
+	etaGateway: OperatorEtaGateway;
+}
+
+export interface OperatorDiscoverResponse {
+	success: boolean;
+	status: OperatorModelSourceStatus;
+	message: string;
+	models: Array<{
+		modelId: string;
+		displayName: string;
+		contextWindow: number | null;
+		maxTokens: number | null;
+	}>;
+}
+
+export interface OperatorEtaLoginResponse {
+	provider: string;
+	status: string;
+	message: string;
+	deviceCode: string | null;
+	verificationUrl: string | null;
+	session: Record<string, unknown> | null;
 }
 
 export interface FavoriteFolder {

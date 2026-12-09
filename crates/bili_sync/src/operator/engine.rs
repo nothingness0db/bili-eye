@@ -19,6 +19,7 @@ use crate::config::VersionedConfig;
 use crate::operator::analytics::{
     AnalyticsQuery, AnalyticsTool, TOOL_CATALOG, ToolEnvelope, execute as execute_analytics,
 };
+use crate::operator::model_services::{self, ModelSelectionView};
 use crate::operator::sidecar::{
     OperatorPlan, OperatorSidecar, SidecarMessage, SidecarStatus, ToolRequest, validate_plan,
 };
@@ -61,6 +62,9 @@ pub struct ConversationSummary {
     pub status: String,
     pub summary: String,
     pub task_id: Option<i64>,
+    pub model_source_id: Option<i64>,
+    pub model_id: Option<String>,
+    pub model_name: Option<String>,
     pub updated_at: String,
     pub last_message_at: String,
 }
@@ -76,6 +80,9 @@ pub struct TaskSummary {
     pub goal: String,
     pub folder_id: Option<i64>,
     pub folder_name: Option<String>,
+    pub model_source_id: Option<i64>,
+    pub model_id: Option<String>,
+    pub model_name: Option<String>,
     pub updated_at: String,
     pub last_run_at: Option<String>,
 }
@@ -188,6 +195,7 @@ pub struct ConversationDetail {
     pub approvals: Vec<ApprovalView>,
     pub artifacts: Vec<ArtifactView>,
     pub sidecar: SidecarStatus,
+    pub current_model: Option<ModelSelectionView>,
     pub risk_cooldown_seconds: u64,
 }
 
@@ -207,7 +215,7 @@ pub async fn bootstrap(db: &DatabaseConnection, bili_client: &BiliClient) -> Res
         .count(db)
         .await? as usize;
     Ok(BootstrapResponse {
-        sidecar: OperatorSidecar::public_status(),
+        sidecar: sidecar_status(db, None, None).await,
         conversations: conversations.iter().map(conversation_summary).collect(),
         tasks: tasks.iter().map(task_summary).collect(),
         pending_approvals,
@@ -234,6 +242,9 @@ pub async fn create_conversation(
         status: Set("active".to_string()),
         summary: Set(String::new()),
         context_json: Set(normalize_context(request.context)),
+        model_source_id: Set(None),
+        model_id: Set(None),
+        model_name: Set(None),
         created_at: Set(now),
         updated_at: Set(now),
         last_message_at: Set(now),
@@ -307,6 +318,12 @@ pub async fn load_conversation(db: &DatabaseConnection, conversation_id: i64) ->
     } else {
         Vec::new()
     };
+    let current_model =
+        model_services::resolve_model(db, conversation.model_source_id, conversation.model_id.as_deref())
+            .await?
+            .as_ref()
+            .map(model_services::selection_view);
+    let sidecar = sidecar_status(db, conversation.model_source_id, conversation.model_id.as_deref()).await;
     Ok(ConversationDetail {
         conversation: conversation_summary(&conversation),
         messages: messages.iter().map(message_view).collect(),
@@ -328,7 +345,8 @@ pub async fn load_conversation(db: &DatabaseConnection, conversation_id: i64) ->
                 created_at: artifact.created_at.and_utc().to_rfc3339(),
             })
             .collect(),
-        sidecar: OperatorSidecar::public_status(),
+        sidecar,
+        current_model,
         risk_cooldown_seconds: 0,
     })
 }
@@ -371,12 +389,14 @@ pub async fn send_message(
     request: SendMessageRequest,
 ) -> Result<ConversationDetail> {
     ensure!(!request.content.trim().is_empty(), "消息不能为空");
-    let sidecar = OperatorSidecar::discover()?.context("Operator sidecar 未配置")?;
     let now = Utc::now().naive_utc();
     let conversation = operator_conversation::Entity::find_by_id(conversation_id)
         .one(db)
         .await?
         .with_context(|| format!("会话 {conversation_id} 不存在"))?;
+    let sidecar = operator_sidecar(db, conversation.model_source_id, conversation.model_id.as_deref())
+        .await?
+        .context("Operator sidecar 未配置")?;
     let context = if request.context.is_null() {
         conversation.context_json.clone()
     } else {
@@ -417,6 +437,9 @@ pub async fn send_message(
                 plan_json: Set(None),
                 folder_id: Set(context["selectedFolderId"].as_i64()),
                 folder_name: Set(context["selectedFolderName"].as_str().map(ToOwned::to_owned)),
+                model_source_id: Set(conversation.model_source_id),
+                model_id: Set(conversation.model_id.clone()),
+                model_name: Set(conversation.model_name.clone()),
                 created_at: Set(now),
                 updated_at: Set(now),
                 last_run_at: Set(None),
@@ -424,6 +447,23 @@ pub async fn send_message(
             .insert(db)
             .await?
         }
+    };
+    let task = if task.model_source_id != conversation.model_source_id
+        || task.model_id != conversation.model_id
+        || task.model_name != conversation.model_name
+    {
+        operator_task::ActiveModel {
+            id: Set(task.id),
+            model_source_id: Set(conversation.model_source_id),
+            model_id: Set(conversation.model_id.clone()),
+            model_name: Set(conversation.model_name.clone()),
+            updated_at: Set(now),
+            ..Default::default()
+        }
+        .update(db)
+        .await?
+    } else {
+        task
     };
     let run = operator_run::ActiveModel {
         id: Default::default(),
@@ -1716,6 +1756,9 @@ fn conversation_summary(conversation: &operator_conversation::Model) -> Conversa
         status: conversation.status.clone(),
         summary: conversation.summary.clone(),
         task_id: conversation.task_id,
+        model_source_id: conversation.model_source_id,
+        model_id: conversation.model_id.clone(),
+        model_name: conversation.model_name.clone(),
         updated_at: conversation.updated_at.and_utc().to_rfc3339(),
         last_message_at: conversation.last_message_at.and_utc().to_rfc3339(),
     }
@@ -1731,6 +1774,9 @@ fn task_summary(task: &operator_task::Model) -> TaskSummary {
         goal: task.goal.clone(),
         folder_id: task.folder_id,
         folder_name: task.folder_name.clone(),
+        model_source_id: task.model_source_id,
+        model_id: task.model_id.clone(),
+        model_name: task.model_name.clone(),
         updated_at: task.updated_at.and_utc().to_rfc3339(),
         last_run_at: task.last_run_at.map(|value| value.and_utc().to_rfc3339()),
     }
@@ -1829,6 +1875,42 @@ fn current_credential() -> Result<crate::bilibili::Credential> {
     Ok(credential)
 }
 
+async fn operator_sidecar(
+    db: &DatabaseConnection,
+    source_id: Option<i64>,
+    model_id: Option<&str>,
+) -> Result<Option<OperatorSidecar>> {
+    if model_services::is_demo() {
+        return OperatorSidecar::discover();
+    }
+    if let Some((source, model)) = model_services::resolve_model(db, source_id, model_id).await? {
+        let api_key = if source.api_key_cipher.is_some() {
+            model_services::decrypt_source_key(&source)?
+        } else if matches!(source.kind.as_str(), "eta_token_plan" | "codex" | "grok") {
+            model_services::eta_gateway_api_key().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        return OperatorSidecar::from_model_source(&source, &model, api_key).map(Some);
+    }
+    OperatorSidecar::discover()
+}
+
+async fn sidecar_status(db: &DatabaseConnection, source_id: Option<i64>, model_id: Option<&str>) -> SidecarStatus {
+    match operator_sidecar(db, source_id, model_id).await {
+        Ok(Some(sidecar)) => sidecar.status(),
+        Ok(None) => OperatorSidecar::public_status(),
+        Err(error) => SidecarStatus {
+            available: false,
+            provider: None,
+            model: None,
+            source: Some("model_service".to_string()),
+            reason: Some(format!("模型服务不可用：{error:#}")),
+            chat_ops_exposed_by_agentd: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bili_sync_migration::{Migrator, MigratorTrait};
@@ -1857,6 +1939,9 @@ mod tests {
             plan_json: None,
             folder_id: Some(123),
             folder_name: Some("fixture".to_string()),
+            model_source_id: None,
+            model_id: None,
+            model_name: None,
             created_at: Utc::now().naive_utc(),
             updated_at: Utc::now().naive_utc(),
             last_run_at: None,

@@ -13,6 +13,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 
 The command seeds or refreshes 7 submission sources (one hidden), 3 favorites, 2
 collections, watch later, 24 videos, dynamic sources, dynamics, comments, UP/video/electric
 statistics, one Operator task preview, two candidates, an approval, and result artifacts.
+The model-service fixture includes normal DeepSeek and OpenCode Zen sources, an unconnected
+Eta Token Plan, and an auth-expired Codex source. API keys remain server-side and are shown
+only as masked suffixes.
 It reuses 12345/5173 when free and chooses the next free ports when occupied. The
 `BILI_EYE_OPERATOR_DEMO=1` sidecar fixture makes writes simulated and never contacts
 Bilibili.

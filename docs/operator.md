@@ -57,6 +57,23 @@ BILI_EYE_OPERATOR_API_KEY
 离线演示使用显式 `BILI_EYE_OPERATOR_DEMO=1`，provider 名为 `eta-fixture`。该模式不会访问
 模型服务，收藏写只记录 `simulated` 状态。
 
+## 模型服务
+
+页面页头提供当前模型选择器和“模型服务”Sheet。桌面 Sheet 宽 860px，移动端全屏，列表和
+向导内容只在 Sheet 内部滚动。
+
+- 来源预设覆盖 Eta Token Plan；Codex、Grok；DeepSeek、Moonshot China、Moonshot
+  International、OpenRouter、Kimi for Coding、GLM Coding Plan CN/Global、Google AI
+  Studio、OpenCode Zen；以及自定义 OpenAI-compatible。
+- 来源状态包括正常、限流、登录失效、错误、已停用、未连接和等待登录。
+- 模型发现优先请求 `/models`，失败时允许手填模型 ID。连接测试只做最小目录请求。
+- API key 使用 AES-256-GCM 加密后存入 SQLite，密钥文件位于隔离配置目录
+  `operator/model-secrets.key`；API 只返回 `••••` 加末四位掩码。
+- 会话和任务分别保存模型来源、模型 ID 与显示名；会话选择优先于全局默认模型。
+- 未发现可用模型时，快捷操作页禁用发送并自动打开模型服务列表。
+- Eta Token Plan 直接检查本机 Eta gateway；Codex/Grok 设备码登录通过本机 Eta sidecar
+  RPC。Eta 不运行时保存 `auth_expired/unconnected` 和可操作错误，不伪造成功。
+
 ## 持久化
 
 迁移 `m20261208_000001_operator` 新增：
@@ -102,6 +119,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 
 - [移动端对话](./assets/operator-workbench-mobile.png)
 - [移动端结果 Sheet](./assets/operator-workbench-mobile-results.png)
 - [全局快捷输入](./assets/operator-quick-input.png)
+- [1280×800 工作台](./assets/operator-workbench-1280x800.png)
+- [1440×900 模型服务](./assets/operator-model-services-1440x900.png)
+- [模型服务暗色](./assets/operator-model-services-dark.png)
+- [添加来源第 1 步](./assets/operator-model-add-step-1.png)
+- [添加来源第 2 步](./assets/operator-model-add-step-2.png)
+- [添加来源第 3 步](./assets/operator-model-add-step-3.png)
+- [来源详情与密钥掩码](./assets/operator-model-detail.png)
+- [移动端模型服务](./assets/operator-model-services-mobile.png)
 
 Playwright 在 1500×900 基准视口测得：
 
@@ -116,6 +141,9 @@ Playwright 在 1500×900 基准视口测得：
 
 四个内部滚动区为任务列表、长对话列表、聊天流和结果栏；外层 `#main` 固定为
 `overflow:hidden`。52rem 以下任务和结果切换为 Sheet，主视图只保留对话与录入区。
+模型服务的桌面与移动 Sheet 同样不增加外层文档高度，列表和向导由 Sheet 内部滚动。
+模型服务 Sheet 在 1440×900 下实测宽 860px，移动端为 390×844 全屏；
+1280×800、1440×900 与移动端打开 Sheet 后 document 高度仍分别等于 viewport。
 
 ## 迁移与回滚
 
@@ -125,7 +153,8 @@ Playwright 在 1500×900 基准视口测得：
 cargo +stable-x86_64-pc-windows-gnu build -p bili_sync
 ```
 
-首次启动会自动向前迁移。手动数据库回滚只回退本次迁移：
+首次启动会自动向前迁移。若同时回滚模型服务扩展，先执行文末的
+`m20261208_000002_model_services` 回滚，再执行下面的 Operator 基础回滚。
 
 ```sql
 DROP INDEX IF EXISTS idx_operator_artifact_task;
@@ -153,6 +182,22 @@ DROP TABLE IF EXISTS operator_run;
 DROP TABLE IF EXISTS operator_task;
 DROP TABLE IF EXISTS operator_message;
 DROP TABLE IF EXISTS operator_conversation;
+```
+
+模型服务扩展迁移 `m20261208_000002_model_services` 应先于上一段单独回滚：
+
+```sql
+DROP INDEX IF EXISTS idx_operator_model_default;
+DROP INDEX IF EXISTS idx_operator_model_source_model;
+DROP INDEX IF EXISTS idx_operator_model_source_status;
+DROP TABLE IF EXISTS operator_model;
+DROP TABLE IF EXISTS operator_model_source;
+ALTER TABLE operator_task DROP COLUMN model_name;
+ALTER TABLE operator_task DROP COLUMN model_id;
+ALTER TABLE operator_task DROP COLUMN model_source_id;
+ALTER TABLE operator_conversation DROP COLUMN model_name;
+ALTER TABLE operator_conversation DROP COLUMN model_id;
+ALTER TABLE operator_conversation DROP COLUMN model_source_id;
 ```
 
 现有业务表不做破坏性变更；回滚本次迁移不会删除视频、动态、评论和统计数据。

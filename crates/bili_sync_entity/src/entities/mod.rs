@@ -16,6 +16,8 @@ pub mod operator_conversation;
 pub mod operator_favorite_change;
 pub mod operator_favorite_snapshot;
 pub mod operator_message;
+pub mod operator_model;
+pub mod operator_model_source;
 pub mod operator_rule;
 pub mod operator_run;
 pub mod operator_task;

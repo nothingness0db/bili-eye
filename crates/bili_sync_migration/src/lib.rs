@@ -27,6 +27,7 @@ mod m20261012_000001_video_availability;
 mod m20261020_000001_scope_reply_to_dynamic;
 mod m20261205_000001_add_submission_hidden;
 mod m20261208_000001_operator;
+mod m20261208_000002_model_services;
 
 pub struct Migrator;
 
@@ -61,6 +62,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261020_000001_scope_reply_to_dynamic::Migration),
             Box::new(m20261205_000001_add_submission_hidden::Migration),
             Box::new(m20261208_000001_operator::Migration),
+            Box::new(m20261208_000002_model_services::Migration),
         ]
     }
 }

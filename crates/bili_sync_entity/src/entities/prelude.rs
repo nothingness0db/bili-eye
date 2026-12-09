@@ -8,6 +8,8 @@ pub use super::operator_conversation::Entity as OperatorConversation;
 pub use super::operator_favorite_change::Entity as OperatorFavoriteChange;
 pub use super::operator_favorite_snapshot::Entity as OperatorFavoriteSnapshot;
 pub use super::operator_message::Entity as OperatorMessage;
+pub use super::operator_model::Entity as OperatorModel;
+pub use super::operator_model_source::Entity as OperatorModelSource;
 pub use super::operator_rule::Entity as OperatorRule;
 pub use super::operator_run::Entity as OperatorRun;
 pub use super::operator_task::Entity as OperatorTask;

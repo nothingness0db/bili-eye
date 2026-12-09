@@ -25,6 +25,11 @@ import type {
 	OperatorBootstrap,
 	OperatorConversationDetail,
 	OperatorConversationSummary,
+	OperatorDiscoverResponse,
+	OperatorEtaLoginResponse,
+	OperatorModelCatalog,
+	OperatorModelSelection,
+	OperatorModelSource,
 	OperatorSearchPage,
 	OperatorSearchRequest,
 	OperatorSearchUser,
@@ -435,6 +440,104 @@ class ApiClient {
 		return this.get<OperatorBootstrap>('/operator/bootstrap');
 	}
 
+	async getOperatorModelCatalog(): Promise<ApiResponse<OperatorModelCatalog>> {
+		return this.get<OperatorModelCatalog>('/operator/model-services');
+	}
+
+	async discoverOperatorModel(request: {
+		presetKey: string;
+		baseUrl: string;
+		apiKey?: string;
+		modelId?: string;
+	}): Promise<ApiResponse<OperatorDiscoverResponse>> {
+		return this.post<OperatorDiscoverResponse>('/operator/model-services/discover', request);
+	}
+
+	async importOperatorEtaProviders(): Promise<ApiResponse<OperatorModelSource[]>> {
+		return this.post<OperatorModelSource[]>('/operator/model-services/import-eta', {});
+	}
+
+	async createOperatorModelSource(request: {
+		presetKey: string;
+		name?: string;
+		baseUrl: string;
+		apiKey?: string;
+		models: string[];
+		defaultModel?: string;
+		importedFromEta?: boolean;
+		deviceSession?: Record<string, unknown> | null;
+	}): Promise<ApiResponse<OperatorModelSource>> {
+		return this.post<OperatorModelSource>('/operator/model-services', request);
+	}
+
+	async getOperatorModelSource(id: number): Promise<ApiResponse<OperatorModelSource>> {
+		return this.get<OperatorModelSource>(`/operator/model-services/${id}`);
+	}
+
+	async updateOperatorModelSource(
+		id: number,
+		request: {
+			name?: string;
+			baseUrl?: string;
+			apiKey?: string;
+			clearApiKey?: boolean;
+		}
+	): Promise<ApiResponse<OperatorModelSource>> {
+		return this.put<OperatorModelSource>(`/operator/model-services/${id}`, request);
+	}
+
+	async deleteOperatorModelSource(id: number): Promise<ApiResponse<boolean>> {
+		return this.request<boolean>(`/operator/model-services/${id}`, 'DELETE');
+	}
+
+	async testOperatorModelSource(id: number): Promise<ApiResponse<OperatorDiscoverResponse>> {
+		return this.post<OperatorDiscoverResponse>(`/operator/model-services/${id}/test`, {});
+	}
+
+	async refreshOperatorModelSource(id: number): Promise<ApiResponse<OperatorModelSource>> {
+		return this.post<OperatorModelSource>(`/operator/model-services/${id}/refresh`, {});
+	}
+
+	async setOperatorModelSourceEnabled(
+		id: number,
+		enabled: boolean
+	): Promise<ApiResponse<OperatorModelSource>> {
+		return this.put<OperatorModelSource>(`/operator/model-services/${id}/enabled`, {
+			enabled
+		});
+	}
+
+	async setOperatorDefaultModel(
+		id: number,
+		modelId: string
+	): Promise<ApiResponse<OperatorModelSource>> {
+		return this.post<OperatorModelSource>(`/operator/model-services/${id}/default-model`, {
+			modelId
+		});
+	}
+
+	async addOperatorModelSourceModels(
+		id: number,
+		request: { models: string[]; defaultModel?: string }
+	): Promise<ApiResponse<OperatorModelSource>> {
+		return this.put<OperatorModelSource>(`/operator/model-services/${id}/models`, request);
+	}
+
+	async setOperatorConversationModel(
+		id: number,
+		request: { sourceId: number | null; modelId: string | null }
+	): Promise<ApiResponse<OperatorModelSelection | null>> {
+		return this.put<OperatorModelSelection | null>(`/operator/conversations/${id}/model`, request);
+	}
+
+	async startOperatorModelLogin(id: number): Promise<ApiResponse<OperatorEtaLoginResponse>> {
+		return this.post<OperatorEtaLoginResponse>(`/operator/model-services/${id}/login/start`, {});
+	}
+
+	async pollOperatorModelLogin(id: number): Promise<ApiResponse<OperatorEtaLoginResponse>> {
+		return this.post<OperatorEtaLoginResponse>(`/operator/model-services/${id}/login/status`, {});
+	}
+
 	async createOperatorConversation(request: {
 		title?: string;
 		context?: Record<string, unknown>;
@@ -601,6 +704,51 @@ const api = {
 	getDashboard: () => apiClient.getDashboard(),
 	getTaskBoard: () => apiClient.getTaskBoard(),
 	getOperatorBootstrap: () => apiClient.getOperatorBootstrap(),
+	getOperatorModelCatalog: () => apiClient.getOperatorModelCatalog(),
+	discoverOperatorModel: (request: {
+		presetKey: string;
+		baseUrl: string;
+		apiKey?: string;
+		modelId?: string;
+	}) => apiClient.discoverOperatorModel(request),
+	importOperatorEtaProviders: () => apiClient.importOperatorEtaProviders(),
+	createOperatorModelSource: (request: {
+		presetKey: string;
+		name?: string;
+		baseUrl: string;
+		apiKey?: string;
+		models: string[];
+		defaultModel?: string;
+		importedFromEta?: boolean;
+		deviceSession?: Record<string, unknown> | null;
+	}) => apiClient.createOperatorModelSource(request),
+	getOperatorModelSource: (id: number) => apiClient.getOperatorModelSource(id),
+	updateOperatorModelSource: (
+		id: number,
+		request: {
+			name?: string;
+			baseUrl?: string;
+			apiKey?: string;
+			clearApiKey?: boolean;
+		}
+	) => apiClient.updateOperatorModelSource(id, request),
+	deleteOperatorModelSource: (id: number) => apiClient.deleteOperatorModelSource(id),
+	testOperatorModelSource: (id: number) => apiClient.testOperatorModelSource(id),
+	refreshOperatorModelSource: (id: number) => apiClient.refreshOperatorModelSource(id),
+	setOperatorModelSourceEnabled: (id: number, enabled: boolean) =>
+		apiClient.setOperatorModelSourceEnabled(id, enabled),
+	setOperatorDefaultModel: (id: number, modelId: string) =>
+		apiClient.setOperatorDefaultModel(id, modelId),
+	addOperatorModelSourceModels: (
+		id: number,
+		request: { models: string[]; defaultModel?: string }
+	) => apiClient.addOperatorModelSourceModels(id, request),
+	setOperatorConversationModel: (
+		id: number,
+		request: { sourceId: number | null; modelId: string | null }
+	) => apiClient.setOperatorConversationModel(id, request),
+	startOperatorModelLogin: (id: number) => apiClient.startOperatorModelLogin(id),
+	pollOperatorModelLogin: (id: number) => apiClient.pollOperatorModelLogin(id),
 	createOperatorConversation: (request: { title?: string; context?: Record<string, unknown> }) =>
 		apiClient.createOperatorConversation(request),
 	searchOperatorConversations: (query: string) => apiClient.searchOperatorConversations(query),

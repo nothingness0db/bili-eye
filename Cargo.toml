@@ -58,6 +58,7 @@ reqwest = { version = "0.13.4", features = [
     "rustls-no-provider",
     "stream",
 ], default-features = false }
+ring = "0.17.14"
 rsa = { version = "0.10.0-rc.18", features = ["sha2"] }
 rust-embed-for-web = { git = "https://github.com/amtoaer/rust-embed-for-web", tag = "v1.0.0" }
 rustls = { version = "0.23.41", default-features = false, features = ["ring"] }
@@ -78,6 +79,7 @@ tokio = { version = "1.52.3", features = ["full"] }
 tokio-cron-scheduler = "0.15.1"
 tokio-stream = { version = "0.1.18", features = ["sync"] }
 tokio-util = { version = "0.7.18", features = ["io", "rt"] }
+tokio-tungstenite = "0.29.0"
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["fs"] }
 tracing = "0.1.44"

@@ -1,5 +1,7 @@
 mod analytics;
 mod engine;
+mod model_services;
+mod secrets;
 mod sidecar;
 
 use std::sync::Arc;
@@ -21,6 +23,11 @@ use crate::operator::engine::{
     ApprovalDecisionRequest, BootstrapResponse, ConversationDetail, ConversationSummary, CreateConversationRequest,
     SelectCandidatesRequest, SendMessageRequest,
 };
+use crate::operator::model_services::{
+    AddSourceModelsRequest, CreateSourceRequest, DiscoverRequest, DiscoverResponse, EtaLoginView, ModelCatalogView,
+    ModelSelectionView, ModelSourceView, SetConversationModelRequest, SetDefaultModelRequest, SetEnabledRequest,
+    UpdateSourceRequest,
+};
 
 pub fn router() -> Router {
     Router::new()
@@ -31,6 +38,7 @@ pub fn router() -> Router {
         )
         .route("/operator/conversations/{id}", get(get_conversation))
         .route("/operator/conversations/{id}/messages", post(send_message))
+        .route("/operator/conversations/{id}/model", put(set_conversation_model))
         .route("/operator/conversations/{id}/compact", post(compact_conversation))
         .route("/operator/tasks/{id}/candidates", put(select_candidates))
         .route("/operator/tasks/{id}/run", post(run_task))
@@ -47,6 +55,25 @@ pub fn router() -> Router {
         )
         .route("/operator/favorites/folders/{id}/resources", get(favorite_resources))
         .route("/operator/frames/{key}/{file}", get(get_frame))
+        .route(
+            "/operator/model-services",
+            get(get_model_services).post(create_model_source),
+        )
+        .route("/operator/model-services/discover", post(discover_models))
+        .route("/operator/model-services/import-eta", post(import_eta_providers))
+        .route(
+            "/operator/model-services/{id}",
+            get(get_model_source)
+                .put(update_model_source)
+                .delete(delete_model_source),
+        )
+        .route("/operator/model-services/{id}/test", post(test_model_source))
+        .route("/operator/model-services/{id}/refresh", post(refresh_model_source))
+        .route("/operator/model-services/{id}/enabled", put(set_model_source_enabled))
+        .route("/operator/model-services/{id}/default-model", post(set_default_model))
+        .route("/operator/model-services/{id}/models", put(add_source_models))
+        .route("/operator/model-services/{id}/login/start", post(start_model_login))
+        .route("/operator/model-services/{id}/login/status", post(poll_model_login))
 }
 
 async fn get_bootstrap(
@@ -273,4 +300,117 @@ async fn get_frame(Path((key, file)): Path<(String, String)>) -> Result<Response
         bytes,
     )
         .into_response())
+}
+
+async fn get_model_services(
+    Extension(db): Extension<DatabaseConnection>,
+) -> Result<ApiResponse<ModelCatalogView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::catalog(&db).await?))
+}
+
+async fn get_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::source_detail(&db, id).await?))
+}
+
+async fn discover_models(Json(request): Json<DiscoverRequest>) -> Result<ApiResponse<DiscoverResponse>, ApiError> {
+    Ok(ApiResponse::ok(model_services::discover(request).await?))
+}
+
+async fn create_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Json(request): Json<CreateSourceRequest>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::create_source(&db, request).await?))
+}
+
+async fn update_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+    Json(request): Json<UpdateSourceRequest>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::update_source(&db, id, request).await?))
+}
+
+async fn test_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<DiscoverResponse>, ApiError> {
+    Ok(ApiResponse::ok(model_services::test_source(&db, id).await?))
+}
+
+async fn refresh_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::refresh_source(&db, id).await?))
+}
+
+async fn set_model_source_enabled(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+    Json(request): Json<SetEnabledRequest>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(
+        model_services::set_enabled(&db, id, request.enabled).await?,
+    ))
+}
+
+async fn delete_model_source(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<bool>, ApiError> {
+    Ok(ApiResponse::ok(model_services::delete_source(&db, id).await?))
+}
+
+async fn set_default_model(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+    Json(request): Json<SetDefaultModelRequest>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(
+        model_services::set_default_model(&db, id, request).await?,
+    ))
+}
+
+async fn add_source_models(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+    Json(request): Json<AddSourceModelsRequest>,
+) -> Result<ApiResponse<ModelSourceView>, ApiError> {
+    Ok(ApiResponse::ok(
+        model_services::add_source_models(&db, id, request).await?,
+    ))
+}
+
+async fn set_conversation_model(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+    Json(request): Json<SetConversationModelRequest>,
+) -> Result<ApiResponse<Option<ModelSelectionView>>, ApiError> {
+    model_services::set_conversation_model(&db, id, request).await?;
+    let conversation = engine::load_conversation(&db, id).await?;
+    Ok(ApiResponse::ok(conversation.current_model))
+}
+
+async fn import_eta_providers(
+    Extension(db): Extension<DatabaseConnection>,
+) -> Result<ApiResponse<Vec<ModelSourceView>>, ApiError> {
+    Ok(ApiResponse::ok(model_services::import_eta_providers(&db).await?))
+}
+
+async fn start_model_login(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<EtaLoginView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::login_start(&db, id).await?))
+}
+
+async fn poll_model_login(
+    Extension(db): Extension<DatabaseConnection>,
+    Path(id): Path<i64>,
+) -> Result<ApiResponse<EtaLoginView>, ApiError> {
+    Ok(ApiResponse::ok(model_services::login_poll(&db, id).await?))
 }

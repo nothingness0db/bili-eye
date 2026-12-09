@@ -74,6 +74,30 @@ pub struct OperatorSidecar {
 }
 
 impl OperatorSidecar {
+    pub fn from_model_source(
+        source: &bili_sync_entity::operator_model_source::Model,
+        model: &bili_sync_entity::operator_model::Model,
+        api_key: String,
+    ) -> Result<Self> {
+        ensure!(source.enabled, "模型服务已停用");
+        ensure!(
+            matches!(source.status.as_str(), "ready" | "rate_limited"),
+            "模型服务当前不可用：{}",
+            source.status_detail
+        );
+        ensure!(model.enabled, "模型已停用");
+        Ok(Self {
+            provider: source.name.clone(),
+            model: model.model_id.clone(),
+            endpoint: chat_completions_url(&source.base_url)?,
+            api_key,
+            headers: BTreeMap::new(),
+            source: format!("model_service:{}", source.id),
+            demo: false,
+            client: build_client()?,
+        })
+    }
+
     pub fn discover() -> Result<Option<Self>> {
         if std::env::var("BILI_EYE_OPERATOR_DEMO").as_deref() == Ok("1") {
             return Ok(Some(Self {

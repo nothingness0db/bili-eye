@@ -195,6 +195,9 @@ REQUIRED_SCHEMA = {
         "status",
         "summary",
         "context_json",
+        "model_source_id",
+        "model_id",
+        "model_name",
         "created_at",
         "updated_at",
         "last_message_at",
@@ -220,6 +223,9 @@ REQUIRED_SCHEMA = {
         "plan_json",
         "folder_id",
         "folder_name",
+        "model_source_id",
+        "model_id",
+        "model_name",
         "created_at",
         "updated_at",
         "last_run_at",
@@ -321,6 +327,35 @@ REQUIRED_SCHEMA = {
         "title",
         "content_type",
         "content",
+        "created_at",
+    },
+    "operator_model_source": {
+        "id",
+        "kind",
+        "name",
+        "base_url",
+        "api_key_cipher",
+        "secret_suffix",
+        "status",
+        "status_detail",
+        "quota_summary",
+        "last_checked_at",
+        "enabled",
+        "imported_from_eta",
+        "device_session_json",
+        "created_at",
+        "updated_at",
+    },
+    "operator_model": {
+        "id",
+        "source_id",
+        "model_id",
+        "display_name",
+        "context_window",
+        "max_tokens",
+        "enabled",
+        "is_default",
+        "discovered",
         "created_at",
     },
 }
@@ -894,6 +929,89 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
     if len(demo_videos) != 2:
         raise SeedError("Operator demo requires BVDEMO000012 and BVDEMO000013")
 
+    connection.execute("DELETE FROM operator_model WHERE source_id BETWEEN 990100001 AND 990100004")
+    connection.execute(
+        "DELETE FROM operator_model_source WHERE id BETWEEN 990100001 AND 990100004"
+    )
+    connection.executemany(
+        """
+        INSERT INTO operator_model_source (
+            id, kind, name, base_url, api_key_cipher, secret_suffix, status,
+            status_detail, quota_summary, last_checked_at, enabled,
+            imported_from_eta, device_session_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, NULL, '1234', ?, ?, ?, ?, ?, 0, NULL, ?, ?)
+        """,
+        (
+            (
+                990_100_001,
+                "deepseek",
+                "DeepSeek",
+                "https://api.deepseek.com/v1",
+                "ready",
+                "连接正常",
+                "余额 $4.12",
+                demo_created_at(1),
+                1,
+                older,
+                now,
+            ),
+            (
+                990_100_002,
+                "opencode_zen",
+                "OpenCode Zen",
+                "https://opencode.ai/zen/v1",
+                "ready",
+                "连接正常",
+                "订阅额度正常",
+                demo_created_at(2),
+                1,
+                older,
+                now,
+            ),
+            (
+                990_100_003,
+                "eta_token_plan",
+                "Eta Token Plan",
+                "http://127.0.0.1:59844/v1",
+                "unconnected",
+                "Eta 本地网关未连接",
+                "一个密钥多模型",
+                None,
+                0,
+                older,
+                now,
+            ),
+            (
+                990_100_004,
+                "codex",
+                "Codex",
+                "http://127.0.0.1:59844/v1",
+                "auth_expired",
+                "设备码登录已失效；请通过 Eta sidecar 重新登录",
+                "订阅登录",
+                demo_created_at(4),
+                0,
+                older,
+                now,
+            ),
+        ),
+    )
+    connection.executemany(
+        """
+        INSERT INTO operator_model (
+            id, source_id, model_id, display_name, context_window, max_tokens,
+            enabled, is_default, discovered, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+        """,
+        (
+            (990_101_001, 990_100_001, "deepseek-chat", "DeepSeek Chat", 131072, 16384, 1, 1, now),
+            (990_101_002, 990_100_001, "deepseek-reasoner", "DeepSeek Reasoner", 131072, 16384, 1, 0, now),
+            (990_101_003, 990_100_002, "qwen3-coder", "Qwen3 Coder", 262144, 32768, 1, 0, now),
+            (990_101_004, 990_100_002, "codex-mini", "Codex Mini", 200000, 16000, 1, 0, now),
+            (990_101_005, 990_100_004, "gpt-5.2-codex", "GPT-5.2 Codex", 272000, 16000, 1, 0, now),
+        ),
+    )
+
     for dynamic_id in ("demo-dyn-001", "demo-dyn-002", "demo-dyn-003", "demo-dyn-004"):
         connection.execute("DELETE FROM reply WHERE dynamic_id = ?", (dynamic_id,))
         connection.execute("DELETE FROM dynamic WHERE id = ?", (dynamic_id,))
@@ -1098,8 +1216,9 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
     connection.execute(
         """
         INSERT INTO operator_conversation (
-            id, title, task_id, status, summary, context_json, created_at, updated_at, last_message_at
-        ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)
+            id, title, task_id, status, summary, context_json, model_source_id,
+            model_id, model_name, created_at, updated_at, last_message_at
+        ) VALUES (?, ?, ?, 'active', ?, ?, 990100001, 'deepseek-chat', 'DeepSeek Chat', ?, ?, ?)
         """,
         (
             DEMO_OPERATOR_CONVERSATION_ID,
@@ -1116,8 +1235,12 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
         """
         INSERT INTO operator_task (
             id, conversation_id, title, mode, status, goal, context_json, rules_json,
-            plan_json, folder_id, folder_name, created_at, updated_at, last_run_at
-        ) VALUES (?, ?, ?, 'favorite_maintenance', 'waiting_for_approval', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            plan_json, folder_id, folder_name, model_source_id, model_id, model_name,
+            created_at, updated_at, last_run_at
+        ) VALUES (
+            ?, ?, ?, 'favorite_maintenance', 'waiting_for_approval', ?, ?, ?, ?, ?, ?,
+            990100001, 'deepseek-chat', 'DeepSeek Chat', ?, ?, ?
+        )
         """,
         (
             DEMO_OPERATOR_TASK_ID,
@@ -1338,6 +1461,14 @@ def clean_database(connection: sqlite3.Connection) -> dict[str, int]:
     counts: dict[str, int] = {}
     with connection:
         cursor = connection.execute(
+            "DELETE FROM operator_model WHERE source_id BETWEEN 990100001 AND 990100004"
+        )
+        counts["operator_model"] = cursor.rowcount
+        cursor = connection.execute(
+            "DELETE FROM operator_model_source WHERE id BETWEEN 990100001 AND 990100004"
+        )
+        counts["operator_model_source"] = cursor.rowcount
+        cursor = connection.execute(
             "DELETE FROM operator_message WHERE conversation_id = ?",
             (DEMO_OPERATOR_CONVERSATION_ID,),
         )
@@ -1415,6 +1546,9 @@ def report_seed(connection: sqlite3.Connection) -> None:
     operator_dynamic_count = connection.execute(
         "SELECT COUNT(*) FROM dynamic WHERE id LIKE 'demo-dyn-%'"
     ).fetchone()[0]
+    operator_model_source_count = connection.execute(
+        "SELECT COUNT(*) FROM operator_model_source WHERE id BETWEEN 990100001 AND 990100004"
+    ).fetchone()[0]
     state_rows = connection.execute(
         """
         SELECT
@@ -1436,7 +1570,8 @@ def report_seed(connection: sqlite3.Connection) -> None:
         f"submissions={submission_count} (hidden={hidden_count}), "
         f"favorites={favorite_count}, collections={collection_count}, "
         f"watch_later={watch_later_count}, videos={video_count}, "
-        f"operator_candidates={operator_candidate_count}, dynamics={operator_dynamic_count}; {states}"
+        f"operator_candidates={operator_candidate_count}, dynamics={operator_dynamic_count}, "
+        f"model_sources={operator_model_source_count}; {states}"
     )
 
 

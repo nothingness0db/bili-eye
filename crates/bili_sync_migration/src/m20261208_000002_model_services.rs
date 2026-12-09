@@ -1,0 +1,219 @@
+use sea_orm_migration::prelude::*;
+
+#[derive(DeriveMigrationName)]
+pub struct Migration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .create_table(
+                Table::create()
+                    .table(OperatorModelSource::Table)
+                    .if_not_exists()
+                    .col(
+                        ColumnDef::new(OperatorModelSource::Id)
+                            .big_integer()
+                            .not_null()
+                            .auto_increment()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(OperatorModelSource::Kind).string().not_null())
+                    .col(ColumnDef::new(OperatorModelSource::Name).string().not_null())
+                    .col(ColumnDef::new(OperatorModelSource::BaseUrl).string().not_null())
+                    .col(ColumnDef::new(OperatorModelSource::ApiKeyCipher).text().null())
+                    .col(ColumnDef::new(OperatorModelSource::SecretSuffix).string().null())
+                    .col(ColumnDef::new(OperatorModelSource::Status).string().not_null())
+                    .col(
+                        ColumnDef::new(OperatorModelSource::StatusDetail)
+                            .text()
+                            .not_null()
+                            .default(""),
+                    )
+                    .col(
+                        ColumnDef::new(OperatorModelSource::QuotaSummary)
+                            .string()
+                            .not_null()
+                            .default(""),
+                    )
+                    .col(ColumnDef::new(OperatorModelSource::LastCheckedAt).timestamp().null())
+                    .col(
+                        ColumnDef::new(OperatorModelSource::Enabled)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(
+                        ColumnDef::new(OperatorModelSource::ImportedFromEta)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
+                    .col(ColumnDef::new(OperatorModelSource::DeviceSessionJson).json().null())
+                    .col(ColumnDef::new(OperatorModelSource::CreatedAt).timestamp().not_null())
+                    .col(ColumnDef::new(OperatorModelSource::UpdatedAt).timestamp().not_null())
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_operator_model_source_status")
+                    .table(OperatorModelSource::Table)
+                    .col(OperatorModelSource::Enabled)
+                    .col(OperatorModelSource::Status)
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_table(
+                Table::create()
+                    .table(OperatorModel::Table)
+                    .if_not_exists()
+                    .col(
+                        ColumnDef::new(OperatorModel::Id)
+                            .big_integer()
+                            .not_null()
+                            .auto_increment()
+                            .primary_key(),
+                    )
+                    .col(ColumnDef::new(OperatorModel::SourceId).big_integer().not_null())
+                    .col(ColumnDef::new(OperatorModel::ModelId).string().not_null())
+                    .col(ColumnDef::new(OperatorModel::DisplayName).string().not_null())
+                    .col(ColumnDef::new(OperatorModel::ContextWindow).big_integer().null())
+                    .col(ColumnDef::new(OperatorModel::MaxTokens).big_integer().null())
+                    .col(
+                        ColumnDef::new(OperatorModel::Enabled)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(
+                        ColumnDef::new(OperatorModel::IsDefault)
+                            .boolean()
+                            .not_null()
+                            .default(false),
+                    )
+                    .col(
+                        ColumnDef::new(OperatorModel::Discovered)
+                            .boolean()
+                            .not_null()
+                            .default(true),
+                    )
+                    .col(ColumnDef::new(OperatorModel::CreatedAt).timestamp().not_null())
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_operator_model_source_model")
+                    .table(OperatorModel::Table)
+                    .col(OperatorModel::SourceId)
+                    .col(OperatorModel::ModelId)
+                    .unique()
+                    .to_owned(),
+            )
+            .await?;
+        manager
+            .create_index(
+                Index::create()
+                    .name("idx_operator_model_default")
+                    .table(OperatorModel::Table)
+                    .col(OperatorModel::IsDefault)
+                    .to_owned(),
+            )
+            .await?;
+        for column in ["model_source_id", "model_id", "model_name"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(OperatorConversation::Table)
+                        .add_column(ColumnDef::new(Alias::new(column)).null())
+                        .to_owned(),
+                )
+                .await?;
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(OperatorTask::Table)
+                        .add_column(ColumnDef::new(Alias::new(column)).null())
+                        .to_owned(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for column in ["model_name", "model_id", "model_source_id"] {
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(OperatorTask::Table)
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+            manager
+                .alter_table(
+                    Table::alter()
+                        .table(OperatorConversation::Table)
+                        .drop_column(Alias::new(column))
+                        .to_owned(),
+                )
+                .await?;
+        }
+        manager
+            .drop_table(Table::drop().table(OperatorModel::Table).if_exists().to_owned())
+            .await?;
+        manager
+            .drop_table(Table::drop().table(OperatorModelSource::Table).if_exists().to_owned())
+            .await
+    }
+}
+
+#[derive(DeriveIden)]
+enum OperatorModelSource {
+    Table,
+    Id,
+    Kind,
+    Name,
+    BaseUrl,
+    ApiKeyCipher,
+    SecretSuffix,
+    Status,
+    StatusDetail,
+    QuotaSummary,
+    LastCheckedAt,
+    Enabled,
+    ImportedFromEta,
+    DeviceSessionJson,
+    CreatedAt,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum OperatorModel {
+    Table,
+    Id,
+    SourceId,
+    ModelId,
+    DisplayName,
+    ContextWindow,
+    MaxTokens,
+    Enabled,
+    IsDefault,
+    Discovered,
+    CreatedAt,
+}
+
+#[derive(DeriveIden)]
+enum OperatorConversation {
+    Table,
+}
+
+#[derive(DeriveIden)]
+enum OperatorTask {
+    Table,
+}
