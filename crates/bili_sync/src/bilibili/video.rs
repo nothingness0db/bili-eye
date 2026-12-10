@@ -166,7 +166,7 @@ impl<'a> Video<'a> {
             .client
             .request(
                 Method::GET,
-                "https://api.bilibili.com/x/v2/dm/wbi/web/seg.so",
+                &crate::bilibili::video_api_url("/x/v2/dm/wbi/web/seg.so"),
                 self.credential,
             )
             .await
@@ -191,7 +191,7 @@ impl<'a> Video<'a> {
             .client
             .request(
                 Method::GET,
-                "https://api.bilibili.com/x/player/wbi/playurl",
+                &crate::bilibili::video_api_url("/x/player/wbi/playurl"),
                 self.credential,
             )
             .await
@@ -216,7 +216,11 @@ impl<'a> Video<'a> {
     pub async fn get_subtitles(&self, page: &PageInfo) -> Result<Vec<SubTitle>> {
         let mut res = self
             .client
-            .request(Method::GET, "https://api.bilibili.com/x/player/wbi/v2", self.credential)
+            .request(
+                Method::GET,
+                &crate::bilibili::video_api_url("/x/player/wbi/v2"),
+                self.credential,
+            )
             .await
             .query(&[("bvid", self.bvid)])
             .query(&[("cid", page.cid)])
@@ -246,7 +250,7 @@ impl<'a> Video<'a> {
         let mut res = self
             .client
             .client // 这里可以直接使用 inner_client，因为该请求不需要鉴权
-            .request(Method::GET, format!("https:{}", info.subtitle_url).as_str(), None)
+            .request(Method::GET, subtitle_url(&info.subtitle_url).as_str(), None)
             .send()
             .await?
             .error_for_status_ext()?
@@ -254,5 +258,15 @@ impl<'a> Video<'a> {
             .await?;
         let body: SubTitleBody = serde_json::from_value(res["body"].take())?;
         Ok(SubTitle { lan: info.lan, body })
+    }
+}
+
+fn subtitle_url(url: &str) -> String {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        url.to_string()
+    } else if url.starts_with("//") {
+        format!("https:{url}")
+    } else {
+        format!("https://{url}")
     }
 }

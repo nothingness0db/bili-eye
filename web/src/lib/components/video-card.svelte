@@ -99,7 +99,14 @@
 		if (taskNames.length > 0) {
 			return taskNames[index] || `任务 ${index + 1}`;
 		}
-		const defaultTaskNames = ['视频封面', '视频信息', 'UP主头像', 'UP主信息', '分页下载'];
+		const defaultTaskNames = [
+			'视频封面',
+			'视频信息',
+			'UP主头像',
+			'UP主信息',
+			'分页下载',
+			'视频数据快照'
+		];
 		return defaultTaskNames[index] || `任务 ${index + 1}`;
 	}
 

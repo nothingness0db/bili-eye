@@ -653,6 +653,14 @@ pub async fn update_video_status(
     Extension(db): Extension<DatabaseConnection>,
     ValidatedJson(request): ValidatedJson<UpdateVideoStatusRequest>,
 ) -> Result<ApiResponse<UpdateVideoStatusResponse>, ApiError> {
+    if request
+        .page_updates
+        .iter()
+        .flat_map(|page| page.updates.iter())
+        .any(|update| update.status_index >= 5)
+    {
+        return Err(InnerApiError::BadRequest("分页下载状态只有 5 项".to_string()).into());
+    }
     let (video_info, mut pages_info) = tokio::try_join!(
         video::Entity::find_by_id(id).into_partial_model::<VideoInfo>().one(&db),
         page::Entity::find()
@@ -707,6 +715,9 @@ pub async fn update_filtered_video_status(
     Extension(db): Extension<DatabaseConnection>,
     ValidatedJson(request): ValidatedJson<UpdateFilteredVideoStatusRequest>,
 ) -> Result<ApiResponse<UpdateFilteredVideoStatusResponse>, ApiError> {
+    if request.page_updates.iter().any(|update| update.status_index >= 5) {
+        return Err(InnerApiError::BadRequest("分页下载状态只有 5 项".to_string()).into());
+    }
     let mut query = video::Entity::find();
     for (field, column) in [
         (request.collection, video::Column::CollectionId),
@@ -947,6 +958,7 @@ mod tests {
                 rule: Set(None),
                 filter_option: Set(None),
                 hidden: Set(false),
+                save_options: Set(None),
             }
             .insert(&db)
             .await?;
@@ -1009,6 +1021,7 @@ mod tests {
             rule: Set(None),
             filter_option: Set(None),
             hidden: Set(false),
+            save_options: Set(None),
         }
         .insert(&db)
         .await?;
@@ -1134,6 +1147,7 @@ mod tests {
                 rule: Set(None),
                 filter_option: Set(None),
                 hidden: Set(hidden),
+                save_options: Set(None),
             }
             .insert(&db)
             .await?;

@@ -3,6 +3,7 @@
 use sea_orm::entity::prelude::*;
 
 use crate::rule::Rule;
+use crate::save_options::SaveOptions;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "submission")]
@@ -20,6 +21,7 @@ pub struct Model {
     pub enabled: bool,
     /// 仅在视频页隐藏该投稿来源，不影响同步、下载和删除检测。
     pub hidden: bool,
+    pub save_options: Option<SaveOptions>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

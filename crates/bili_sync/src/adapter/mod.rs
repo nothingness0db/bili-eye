@@ -21,6 +21,7 @@ use sea_orm::sea_query::SimpleExpr;
 use bili_sync_entity::collection::Model as Collection;
 use bili_sync_entity::favorite::Model as Favorite;
 use bili_sync_entity::rule::Rule;
+use bili_sync_entity::save_options::SaveOptions;
 use bili_sync_entity::submission::Model as Submission;
 use bili_sync_entity::watch_later::Model as WatchLater;
 
@@ -80,6 +81,8 @@ pub trait VideoSource {
     fn rule(&self) -> &Option<Rule>;
 
     fn filter_option(&self) -> &Option<Json>;
+
+    fn save_options(&self) -> SaveOptions;
 
     fn log_refresh_video_start(&self) {
         info!("开始扫描{}..", self.display_name());

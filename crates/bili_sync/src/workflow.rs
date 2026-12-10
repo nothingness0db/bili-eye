@@ -10,7 +10,7 @@ use futures::{Stream, StreamExt, TryStreamExt};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
-use sea_orm::{IntoSimpleExpr, TransactionTrait};
+use sea_orm::{IntoSimpleExpr, QueryOrder, TransactionTrait};
 use tokio::fs;
 
 use crate::adapter::{VideoSource, VideoSourceEnum};
@@ -485,6 +485,7 @@ async fn prepare_danmaku_updates(
     if !config.danmaku_update_policy.enabled
         || config.danmaku_update_policy.milestones.is_empty()
         || config.skip_option.no_danmaku
+        || !video_source.save_options().danmaku
     {
         return Ok(HashSet::new());
     }
@@ -579,6 +580,7 @@ pub async fn download_video_pages(
 ) -> Result<video::ActiveModel> {
     let mut status = VideoStatus::from(video_model.download_status);
     let separate_status = status.should_run();
+    let save_options = cx.video_source.save_options();
     // 未记录路径时填充，已经填充过路径时使用现有的
     let base_path = if !video_model.path.is_empty() {
         PathBuf::from(&video_model.path)
@@ -611,10 +613,10 @@ pub async fn download_video_pages(
         .collect::<Vec<_>>();
     // 对于单页视频，page 的下载已经足够
     // 对于多页视频，page 下载仅包含了分集内容，需要额外补上视频的 poster 的 tvshow.nfo
-    let (res_1, res_2, res_3, res_4, res_5) = tokio::join!(
+    let (res_1, res_2, res_3, res_4, res_5, res_6) = tokio::join!(
         // 下载视频封面
         fetch_video_poster(
-            separate_status[0] && !is_single_page && !cx.config.skip_option.no_poster,
+            separate_status[0] && !is_single_page && !cx.config.skip_option.no_poster && save_options.cover,
             &video_model,
             base_path.join("poster.jpg"),
             base_path.join("fanart.jpg"),
@@ -622,28 +624,42 @@ pub async fn download_video_pages(
         ),
         // 生成视频信息的 nfo
         generate_video_nfo(
-            separate_status[1] && !is_single_page && !cx.config.skip_option.no_video_nfo,
+            separate_status[1] && !is_single_page && !cx.config.skip_option.no_video_nfo && save_options.nfo_enabled(),
             &video_model,
             base_path.join("tvshow.nfo"),
             cx
         ),
         // 下载 Up 主头像
         fetch_upper_face(
-            separate_status[2] && !cx.config.skip_option.no_upper,
+            separate_status[2] && !cx.config.skip_option.no_upper && save_options.upper_avatar,
             &uppers_with_path,
             cx
         ),
         // 生成 Up 主信息的 nfo
         generate_upper_nfo(
-            separate_status[3] && !cx.config.skip_option.no_upper,
+            separate_status[3] && !cx.config.skip_option.no_upper && save_options.upper_info,
             &video_model,
             &uppers_with_path,
             cx,
         ),
         // 分发并执行分页下载的任务
-        dispatch_download_page(separate_status[4], &video_model, page_models, &base_path, cx)
+        dispatch_download_page(separate_status[4], &video_model, page_models, &base_path, cx),
+        // 写入视频数据快照
+        generate_video_snapshot(
+            separate_status[5] && save_options.video_snapshot,
+            &video_model,
+            base_path.join("metadata.json"),
+            cx,
+        )
     );
-    let results = [res_1.into(), res_2.into(), res_3.into(), res_4.into(), res_5.into()];
+    let results = [
+        res_1.into(),
+        res_2.into(),
+        res_3.into(),
+        res_4.into(),
+        res_5.into(),
+        res_6.into(),
+    ];
     status.update_status(&results);
     results
         .iter()
@@ -742,6 +758,7 @@ pub async fn download_page(
 ) -> Result<page::ActiveModel> {
     let mut status = PageStatus::from(page_model.download_status);
     let separate_status = status.should_run();
+    let save_options = cx.video_source.save_options();
     let is_single_page = video_model.single_page.context("single_page is null")?;
     // 未记录路径时填充，已经填充过路径时使用现有的
     let (base_path, base_name) = if let Some(old_video_path) = &page_model.path
@@ -829,7 +846,7 @@ pub async fn download_page(
     let (res_1, res_2, res_3, res_4, res_5) = tokio::join!(
         // 下载分页封面
         fetch_page_poster(
-            separate_status[0] && !cx.config.skip_option.no_poster,
+            separate_status[0] && !cx.config.skip_option.no_poster && save_options.cover,
             video_model,
             &page_model,
             poster_path,
@@ -837,10 +854,16 @@ pub async fn download_page(
             cx
         ),
         // 下载分页视频
-        fetch_page_video(separate_status[1], video_model, &page_info, &video_path, cx),
+        fetch_page_video(
+            separate_status[1] && save_options.video_file,
+            video_model,
+            &page_info,
+            &video_path,
+            cx,
+        ),
         // 生成分页视频信息的 nfo
         generate_page_nfo(
-            separate_status[2] && !cx.config.skip_option.no_video_nfo,
+            separate_status[2] && !cx.config.skip_option.no_video_nfo && save_options.nfo_enabled(),
             video_model,
             &page_model,
             nfo_path,
@@ -848,7 +871,7 @@ pub async fn download_page(
         ),
         // 下载分页弹幕
         fetch_page_danmaku(
-            separate_status[3] && !cx.config.skip_option.no_danmaku,
+            separate_status[3] && !cx.config.skip_option.no_danmaku && save_options.danmaku,
             video_model,
             &page_info,
             danmaku_path,
@@ -856,7 +879,7 @@ pub async fn download_page(
         ),
         // 下载分页字幕
         fetch_page_subtitle(
-            separate_status[4] && !cx.config.skip_option.no_subtitle,
+            separate_status[4] && !cx.config.skip_option.no_subtitle && save_options.subtitle,
             video_model,
             &page_info,
             &subtitle_path,
@@ -1045,11 +1068,13 @@ pub async fn generate_page_nfo(
         return Ok(ExecutionStatus::Skipped);
     }
     let single_page = video_model.single_page.context("single_page is null")?;
-    let nfo = if single_page {
+    let mut nfo = if single_page {
         NFO::Movie(video_model.to_nfo(cx.config.nfo_time_type))
     } else {
         NFO::Episode(page_model.to_nfo(cx.config.nfo_time_type))
     };
+    let save_options = cx.video_source.save_options();
+    nfo = nfo.with_fields(save_options.title, save_options.description);
     generate_nfo(nfo, nfo_path).await?;
     Ok(ExecutionStatus::Succeeded)
 }
@@ -1127,7 +1152,74 @@ pub async fn generate_video_nfo(
     if !should_run {
         return Ok(ExecutionStatus::Skipped);
     }
-    generate_nfo(NFO::TVShow(video_model.to_nfo(cx.config.nfo_time_type)), nfo_path).await?;
+    let save_options = cx.video_source.save_options();
+    generate_nfo(
+        NFO::TVShow(video_model.to_nfo(cx.config.nfo_time_type))
+            .with_fields(save_options.title, save_options.description),
+        nfo_path,
+    )
+    .await?;
+    Ok(ExecutionStatus::Succeeded)
+}
+
+pub async fn generate_video_snapshot(
+    should_run: bool,
+    video_model: &video::Model,
+    path: PathBuf,
+    cx: DownloadContext<'_>,
+) -> Result<ExecutionStatus> {
+    if !should_run {
+        return Ok(ExecutionStatus::Skipped);
+    }
+    let pages = page::Entity::find()
+        .filter(page::Column::VideoId.eq(video_model.id))
+        .order_by_asc(page::Column::Pid)
+        .all(cx.connection)
+        .await?;
+    let latest_stat = video_stat::Entity::find()
+        .filter(video_stat::Column::Bvid.eq(&video_model.bvid))
+        .order_by_desc(video_stat::Column::RecordedAt)
+        .one(cx.connection)
+        .await?;
+    let snapshot = serde_json::json!({
+        "capturedAt": chrono::Utc::now(),
+        "video": {
+            "bvid": video_model.bvid,
+            "title": video_model.name,
+            "description": video_model.intro,
+            "cover": video_model.cover,
+            "upperId": video_model.upper_id,
+            "upperName": video_model.upper_name,
+            "upperFace": video_model.upper_face,
+            "publishedAt": video_model.pubtime,
+            "favoritedAt": video_model.favtime,
+            "tags": video_model.tags,
+            "singlePage": video_model.single_page,
+        },
+        "pages": pages.into_iter().map(|page| serde_json::json!({
+            "cid": page.cid,
+            "pid": page.pid,
+            "title": page.name,
+            "width": page.width,
+            "height": page.height,
+            "duration": page.duration,
+            "image": page.image,
+        })).collect::<Vec<_>>(),
+        "latestStat": latest_stat.map(|stat| serde_json::json!({
+            "recordedAt": stat.recorded_at,
+            "viewCount": stat.view_count,
+            "likeCount": stat.like_count,
+            "coinCount": stat.coin_count,
+            "favoriteCount": stat.favorite_count,
+            "shareCount": stat.share_count,
+            "replyCount": stat.reply_count,
+            "danmakuCount": stat.danmaku_count,
+        })),
+    });
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).await?;
+    }
+    fs::write(path, format!("{}\n", serde_json::to_string_pretty(&snapshot)?)).await?;
     Ok(ExecutionStatus::Succeeded)
 }
 
@@ -1144,9 +1236,15 @@ async fn generate_nfo(nfo: NFO<'_>, nfo_path: PathBuf) -> Result<()> {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use axum::extract::State;
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+    use bili_sync_entity::save_options::SaveOptions;
     use bili_sync_migration::{Migrator, MigratorTrait};
     use chrono::{TimeZone, Utc};
     use sea_orm::{Database, IntoActiveModel, PaginatorTrait};
+    use serde_json::json;
 
     use super::*;
 
@@ -1175,6 +1273,61 @@ mod tests {
             ctime: Utc.timestamp_opt(timestamp, 0).unwrap(),
             pubtime: Utc.timestamp_opt(timestamp, 0).unwrap(),
         }
+    }
+
+    async fn fixture_server() -> Result<(String, tokio::task::JoinHandle<()>)> {
+        async fn playurl(State(base): State<String>) -> impl IntoResponse {
+            axum::Json(json!({
+                "code": 0,
+                "data": {
+                    "format": "mp4",
+                    "is_html5": true,
+                    "durl": [{"url": format!("{base}/media.mp4")}]
+                }
+            }))
+        }
+        async fn player_v2(State(base): State<String>) -> impl IntoResponse {
+            axum::Json(json!({
+                "code": 0,
+                "data": {
+                    "subtitle": {
+                        "subtitles": [{
+                            "lan": "zh-CN",
+                            "subtitle_url": format!("{base}/subtitle.json")
+                        }]
+                    }
+                }
+            }))
+        }
+        async fn subtitle() -> impl IntoResponse {
+            axum::Json(json!({
+                "body": [{"from": 0.0, "to": 1.0, "content": "local fixture subtitle"}]
+            }))
+        }
+        async fn segment() -> impl IntoResponse {
+            ([(header::CONTENT_TYPE, "application/octet-stream")], Vec::<u8>::new())
+        }
+        async fn media() -> impl IntoResponse {
+            ([(header::CONTENT_TYPE, "video/mp4")], b"fixture-video".to_vec())
+        }
+        async fn image() -> impl IntoResponse {
+            ([(header::CONTENT_TYPE, "image/jpeg")], b"fixture-image".to_vec())
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let app = axum::Router::new()
+            .route("/x/player/wbi/playurl", get(playurl))
+            .route("/x/player/wbi/v2", get(player_v2))
+            .route("/x/v2/dm/wbi/web/seg.so", get(segment))
+            .route("/subtitle.json", get(subtitle))
+            .route("/media.mp4", get(media))
+            .route("/image.jpg", get(image))
+            .with_state(base.clone());
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        Ok((base, task))
     }
 
     #[tokio::test]
@@ -1231,7 +1384,7 @@ mod tests {
             .unwrap()
             .into_active_model();
         video.tags = Set(Some(vec!["tag".to_owned()].into()));
-        video.download_status = Set(VideoStatus::from([7, 7, 7, 7, 0]).into());
+        video.download_status = Set(VideoStatus::from([7, 7, 7, 7, 0, 7]).into());
         update_videos_model(vec![video], &connection).await?;
         let video = video::Entity::find().one(&connection).await?.unwrap();
         assert_eq!(video.tags, Some(vec!["tag".to_owned()].into()));
@@ -1249,7 +1402,7 @@ mod tests {
             .into_active_model();
         video.single_page = Set(Some(true));
         video.should_download = Set(true);
-        video.download_status = Set(VideoStatus::from([7, 7, 7, 7, 0]).into());
+        video.download_status = Set(VideoStatus::from([7, 7, 7, 7, 0, 7]).into());
         let mut video = video.update(&connection).await?;
         let mut page = page::Model {
             video_id: video.id,
@@ -1288,6 +1441,7 @@ mod tests {
             ExecutionStatus::Skipped,
             ExecutionStatus::Skipped,
             result,
+            ExecutionStatus::Skipped,
         ]);
         assert!(!status.get_completed());
         let mut pending = video.clone().into_active_model();
@@ -1317,9 +1471,352 @@ mod tests {
             ExecutionStatus::Skipped,
             ExecutionStatus::Skipped,
             result,
+            ExecutionStatus::Skipped,
         ]);
         assert!(status.get_completed());
         Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "runs the real download pipeline against a loopback fixture server"]
+    async fn save_options_nine_item_local_fixture_acceptance() -> Result<()> {
+        let (fixture_base, fixture_task) = fixture_server().await?;
+        // 该测试显式只访问 loopback 夹具；生产构建不会启用此环境变量覆盖。
+        // 该 ignored 验收入口单独运行，不会与其它测试并发读写此变量。
+        unsafe { std::env::set_var("BILI_EYE_VIDEO_FIXTURE_URL", &fixture_base) };
+        crate::bilibili::set_global_mixin_key("f".repeat(64));
+
+        let connection = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&connection, None).await?;
+        let root = std::env::temp_dir().join(format!("bili-eye-save-options-{}", uuid::Uuid::new_v4()));
+        let source = collection::ActiveModel {
+            s_id: Set(1),
+            m_id: Set(1),
+            name: Set("fixture collection".into()),
+            r#type: Set(2),
+            path: Set(root.to_string_lossy().into_owned()),
+            latest_row_at: Set(Utc::now().naive_utc()),
+            enabled: Set(true),
+            save_options: Set(Some(SaveOptions::default())),
+            ..Default::default()
+        }
+        .insert(&connection)
+        .await?;
+        let now = Utc::now().naive_utc();
+        let video = video::ActiveModel {
+            collection_id: Set(Some(source.id)),
+            upper_id: Set(1),
+            upper_name: Set("fixture upper".into()),
+            upper_face: Set(format!("{fixture_base}/image.jpg")),
+            name: Set("Fixture title".into()),
+            path: Set(root.to_string_lossy().into_owned()),
+            category: Set(2),
+            bvid: Set("BVfixtureSaveOptions".into()),
+            intro: Set("Fixture description".into()),
+            cover: Set(format!("{fixture_base}/image.jpg")),
+            ctime: Set(now),
+            pubtime: Set(now),
+            favtime: Set(now),
+            download_status: Set(0),
+            valid: Set(true),
+            should_download: Set(true),
+            single_page: Set(Some(true)),
+            created_at: Set(String::new()),
+            ..Default::default()
+        }
+        .insert(&connection)
+        .await?;
+        page::ActiveModel {
+            video_id: Set(video.id),
+            cid: Set(1),
+            pid: Set(1),
+            name: Set("Fixture title".into()),
+            duration: Set(60),
+            path: Set(Some(root.join("video.mp4").to_string_lossy().into_owned())),
+            download_status: Set(0),
+            created_at: Set(String::new()),
+            ..Default::default()
+        }
+        .insert(&connection)
+        .await?;
+
+        let client = BiliClient::new();
+        let downloader = Downloader::new(client.client.clone());
+        let template = handlebars::Handlebars::new();
+        let mut config = Config::default();
+        config.concurrent_limit.video = 1;
+        config.concurrent_limit.page = 1;
+        config.concurrent_limit.download.enable = false;
+
+        let item_keys = [
+            "video_file",
+            "cover",
+            "title",
+            "description",
+            "video_snapshot",
+            "upper_avatar",
+            "upper_info",
+            "danmaku",
+            "subtitle",
+        ];
+        for (item_index, item_key) in item_keys.into_iter().enumerate() {
+            let case_dir = root.join(format!("{item_index:02}-{item_key}"));
+            let off_dir = case_dir.join("off");
+            let on_dir = case_dir.join("on");
+            tokio::fs::create_dir_all(&off_dir).await?;
+            tokio::fs::create_dir_all(&on_dir).await?;
+
+            let mut options = SaveOptions {
+                video_file: false,
+                cover: false,
+                title: false,
+                description: false,
+                video_snapshot: false,
+                upper_avatar: false,
+                upper_info: false,
+                danmaku: false,
+                subtitle: false,
+            };
+
+            // 关闭该项：真实走完整下载器，只允许现有文件保留，不允许创建目标产物。
+            let off_path = off_dir.join("video.mp4");
+            reset_download_fixture(&connection, video.id, &off_path, options.clone()).await?;
+            run_download_fixture(
+                &connection,
+                source.id,
+                options.clone(),
+                &client,
+                &downloader,
+                &template,
+                &case_dir,
+            )
+            .await?;
+            assert!(
+                !artifact_present(&off_dir, item_key).await?,
+                "{item_key} should be absent when disabled"
+            );
+            assert_download_complete(&connection, video.id).await?;
+
+            // 重新开启该项：只重置受影响状态后，在同一目录补齐产物。
+            match item_key {
+                "video_file" => options.video_file = true,
+                "cover" => options.cover = true,
+                "title" => options.title = true,
+                "description" => options.description = true,
+                "video_snapshot" => options.video_snapshot = true,
+                "upper_avatar" => options.upper_avatar = true,
+                "upper_info" => options.upper_info = true,
+                "danmaku" => options.danmaku = true,
+                "subtitle" => options.subtitle = true,
+                _ => unreachable!(),
+            }
+            reset_download_fixture(&connection, video.id, &off_dir.join("video.mp4"), options.clone()).await?;
+            run_download_fixture(
+                &connection,
+                source.id,
+                options.clone(),
+                &client,
+                &downloader,
+                &template,
+                &case_dir,
+            )
+            .await?;
+            assert!(
+                artifact_present(&off_dir, item_key).await?,
+                "{item_key} should be backfilled when re-enabled"
+            );
+            assert_download_complete(&connection, video.id).await?;
+
+            // 关闭不会删除已经存在的文件。
+            let mut all_disabled = options.clone();
+            match item_key {
+                "video_file" => all_disabled.video_file = false,
+                "cover" => all_disabled.cover = false,
+                "title" => all_disabled.title = false,
+                "description" => all_disabled.description = false,
+                "video_snapshot" => all_disabled.video_snapshot = false,
+                "upper_avatar" => all_disabled.upper_avatar = false,
+                "upper_info" => all_disabled.upper_info = false,
+                "danmaku" => all_disabled.danmaku = false,
+                "subtitle" => all_disabled.subtitle = false,
+                _ => unreachable!(),
+            }
+            reset_download_fixture(&connection, video.id, &off_dir.join("video.mp4"), all_disabled.clone()).await?;
+            run_download_fixture(
+                &connection,
+                source.id,
+                all_disabled,
+                &client,
+                &downloader,
+                &template,
+                &case_dir,
+            )
+            .await?;
+            assert!(
+                artifact_present(&off_dir, item_key).await?,
+                "{item_key} must not be deleted when disabled"
+            );
+            assert_download_complete(&connection, video.id).await?;
+
+            // 另起一次全新目录，验证仅开启该项时不会顺带生成其它产物。
+            let only_path = on_dir.join("video.mp4");
+            let mut only = SaveOptions {
+                video_file: false,
+                cover: false,
+                title: false,
+                description: false,
+                video_snapshot: false,
+                upper_avatar: false,
+                upper_info: false,
+                danmaku: false,
+                subtitle: false,
+            };
+            match item_key {
+                "video_file" => only.video_file = true,
+                "cover" => only.cover = true,
+                "title" => only.title = true,
+                "description" => only.description = true,
+                "video_snapshot" => only.video_snapshot = true,
+                "upper_avatar" => only.upper_avatar = true,
+                "upper_info" => only.upper_info = true,
+                "danmaku" => only.danmaku = true,
+                "subtitle" => only.subtitle = true,
+                _ => unreachable!(),
+            }
+            reset_download_fixture(&connection, video.id, &only_path, only.clone()).await?;
+            run_download_fixture(&connection, source.id, only, &client, &downloader, &template, &case_dir).await?;
+            assert!(
+                artifact_present(&on_dir, item_key).await?,
+                "{item_key} should be created when only enabled"
+            );
+            for other_key in item_keys {
+                if other_key != item_key {
+                    assert!(
+                        !artifact_present(&on_dir, other_key).await?,
+                        "only enabling {item_key} should not create {other_key}"
+                    );
+                }
+            }
+            assert_download_complete(&connection, video.id).await?;
+            println!("{item_key}: disabled=absent reenabled=present preserve=yes only=isolated complete=yes");
+        }
+
+        fixture_task.abort();
+        unsafe { std::env::remove_var("BILI_EYE_VIDEO_FIXTURE_URL") };
+        tokio::fs::remove_dir_all(root).await?;
+        Ok(())
+    }
+
+    async fn set_save_options(connection: &DatabaseConnection, source_id: i32, options: SaveOptions) -> Result<()> {
+        let mut source = collection::Entity::find_by_id(source_id)
+            .one(connection)
+            .await?
+            .unwrap()
+            .into_active_model();
+        source.save_options = Set(Some(options));
+        source.update(connection).await?;
+        Ok(())
+    }
+
+    async fn reset_download_fixture(
+        connection: &DatabaseConnection,
+        video_id: i32,
+        video_path: &Path,
+        options: SaveOptions,
+    ) -> Result<()> {
+        set_save_options(connection, 1, options).await?;
+        let mut video = video::Entity::find_by_id(video_id)
+            .one(connection)
+            .await?
+            .unwrap()
+            .into_active_model();
+        video.path = Set(video_path.parent().unwrap().to_string_lossy().into_owned());
+        video.download_status = Set(0);
+        video.update(connection).await?;
+        let mut page = page::Entity::find()
+            .filter(page::Column::VideoId.eq(video_id))
+            .one(connection)
+            .await?
+            .unwrap()
+            .into_active_model();
+        page.path = Set(Some(video_path.to_string_lossy().into_owned()));
+        page.download_status = Set(0);
+        page.update(connection).await?;
+        Ok(())
+    }
+
+    async fn run_download_fixture(
+        connection: &DatabaseConnection,
+        source_id: i32,
+        _options: SaveOptions,
+        client: &BiliClient,
+        downloader: &Downloader,
+        template: &handlebars::Handlebars<'_>,
+        _case_dir: &Path,
+    ) -> Result<()> {
+        let source: VideoSourceEnum = collection::Entity::find_by_id(source_id)
+            .one(connection)
+            .await?
+            .unwrap()
+            .into();
+        let video = video::Entity::find().one(connection).await?.unwrap();
+        let pages = page::Entity::find()
+            .filter(page::Column::VideoId.eq(video.id))
+            .all(connection)
+            .await?;
+        let mut config = Config::default();
+        config.concurrent_limit.video = 1;
+        config.concurrent_limit.page = 1;
+        config.concurrent_limit.download.enable = false;
+        config.upper_path = Path::new(&video.path).join("uppers");
+        let context = DownloadContext::new(
+            client,
+            &source,
+            template,
+            connection,
+            downloader,
+            &config,
+            &config.filter_option,
+        );
+        let updated = download_video_pages(video.clone(), pages, vec![video.upper_id], context).await?;
+        update_videos_model(vec![updated], connection).await?;
+        Ok(())
+    }
+
+    async fn assert_download_complete(connection: &DatabaseConnection, video_id: i32) -> Result<()> {
+        let video = video::Entity::find_by_id(video_id).one(connection).await?.unwrap();
+        assert!(VideoStatus::from(video.download_status).get_completed());
+        for page in page::Entity::find()
+            .filter(page::Column::VideoId.eq(video_id))
+            .all(connection)
+            .await?
+        {
+            assert!(PageStatus::from(page.download_status).get_completed());
+        }
+        Ok(())
+    }
+
+    async fn artifact_present(base: &Path, item_key: &str) -> Result<bool> {
+        match item_key {
+            "video_file" => Ok(base.join("video.mp4").is_file()),
+            "cover" => Ok(base.join("video-poster.jpg").is_file() && base.join("video-fanart.jpg").is_file()),
+            "title" | "description" => {
+                let nfo = tokio::fs::read_to_string(base.join("video.nfo"))
+                    .await
+                    .unwrap_or_default();
+                Ok(if item_key == "title" {
+                    nfo.contains("<title>Fixture title</title>")
+                } else {
+                    nfo.contains("<plot>") && nfo.contains("Fixture description")
+                })
+            }
+            "video_snapshot" => Ok(base.join("metadata.json").is_file()),
+            "upper_avatar" => Ok(base.join("uppers/1/1/folder.jpg").is_file()),
+            "upper_info" => Ok(base.join("uppers/1/1/person.nfo").is_file()),
+            "danmaku" => Ok(base.join("video.zh-CN.default.ass").is_file()),
+            "subtitle" => Ok(base.join("video.zh-CN.srt").is_file()),
+            _ => bail!("unknown fixture artifact {item_key}"),
+        }
     }
 
     #[tokio::test]

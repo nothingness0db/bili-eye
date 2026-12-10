@@ -29,7 +29,7 @@ DEMO_OPERATOR_ARTIFACT_ID = 990_074_001
 DEMO_NOW = datetime(2026, 12, 5, 9, 30, 0)
 
 STATUS_OK = 7
-STATUS_COMPLETED = (1 << 31) | 0x7FFF
+STATUS_COMPLETED = (1 << 31) | 0x3FFFF
 
 REQUIRED_SCHEMA = {
     "submission": {
@@ -44,6 +44,7 @@ REQUIRED_SCHEMA = {
         "filter_option",
         "enabled",
         "hidden",
+        "save_options",
     },
     "favorite": {
         "id",
@@ -55,6 +56,7 @@ REQUIRED_SCHEMA = {
         "rule",
         "filter_option",
         "enabled",
+        "save_options",
     },
     "collection": {
         "id",
@@ -68,6 +70,7 @@ REQUIRED_SCHEMA = {
         "rule",
         "filter_option",
         "enabled",
+        "save_options",
     },
     "watch_later": {
         "id",
@@ -77,6 +80,7 @@ REQUIRED_SCHEMA = {
         "rule",
         "filter_option",
         "enabled",
+        "save_options",
     },
     "video": {
         "id",
@@ -498,7 +502,8 @@ def validate_schema(connection: sqlite3.Connection) -> None:
 
 
 def ensure_demo_path(path: str, table: str, identity: str) -> None:
-    if not path.startswith(DEMO_PATH_PREFIX):
+    normalized = path.replace("\\", "/")
+    if not (normalized.startswith(DEMO_PATH_PREFIX) or f"/{DEMO_PATH_PREFIX}" in normalized):
         raise SeedError(f"refusing to overwrite non-demo {table} row {identity} at {path!r}")
 
 
@@ -708,15 +713,15 @@ def video_state_values(state: str) -> tuple[int, int, str | None, int]:
     if state == "completed":
         return STATUS_COMPLETED, 1, None, 1
     if state == "waiting":
-        return pack_status((0, 0, 0, 0, 0)), 1, None, 1
+        return pack_status((0, 0, 0, 0, 0, 0)), 1, None, 1
     if state == "failed":
-        return pack_status((4, STATUS_OK, 0, 0, 0)), 1, None, 1
+        return pack_status((4, STATUS_OK, 0, 0, 0, 0)), 1, None, 1
     if state == "skipped":
-        return pack_status((0, 0, 0, 0, 0)), 1, None, 0
+        return pack_status((0, 0, 0, 0, 0, 0)), 1, None, 0
     if state == "invalid":
-        return pack_status((0, 0, 0, 0, 0)), 0, None, 1
+        return pack_status((0, 0, 0, 0, 0, 0)), 0, None, 1
     if state == "deleted":
-        return pack_status((0, 0, 0, 0, 0)), 0, demo_created_at(24), 1
+        return pack_status((0, 0, 0, 0, 0, 0)), 0, demo_created_at(24), 1
     raise ValueError(f"unknown demo video state: {state}")
 
 
@@ -1461,9 +1466,28 @@ def seed_database(connection: sqlite3.Connection) -> None:
         seed_operator_data(connection)
 
 
+def absolutize_demo_paths(connection: sqlite3.Connection, database: Path) -> None:
+    """Keep demo paths absolute so the production path validator accepts real UI saves."""
+    root = (database.resolve().parent / "__bili_eye_demo__").as_posix() + "/"
+    with connection:
+        for table, column in (
+            ("submission", "path"),
+            ("favorite", "path"),
+            ("collection", "path"),
+            ("watch_later", "path"),
+            ("video", "path"),
+            ("dynamic_source", "path"),
+            ("dynamic", "path"),
+        ):
+            connection.execute(
+                f"UPDATE {table} SET {column} = replace({column}, ?, ?) WHERE {column} LIKE ?",
+                (DEMO_PATH_PREFIX, root, f"{DEMO_PATH_PREFIX}%"),
+            )
+
+
 def clean_database(connection: sqlite3.Connection) -> dict[str, int]:
     validate_schema(connection)
-    like_pattern = f"{DEMO_PATH_PREFIX}%"
+    like_pattern = f"%{DEMO_PATH_PREFIX}%"
     bvid_pattern = f"{DEMO_BVID_PREFIX}%"
     counts: dict[str, int] = {}
     with connection:
@@ -1536,15 +1560,16 @@ def clean_database(connection: sqlite3.Connection) -> dict[str, int]:
 
 
 def report_seed(connection: sqlite3.Connection) -> None:
-    submission_count = connection.execute("SELECT COUNT(*) FROM submission WHERE path LIKE ?", (f"{DEMO_PATH_PREFIX}%",)).fetchone()[0]
-    favorite_count = connection.execute("SELECT COUNT(*) FROM favorite WHERE path LIKE ?", (f"{DEMO_PATH_PREFIX}%",)).fetchone()[0]
-    collection_count = connection.execute("SELECT COUNT(*) FROM collection WHERE path LIKE ?", (f"{DEMO_PATH_PREFIX}%",)).fetchone()[0]
+    demo_like = f"%{DEMO_PATH_PREFIX}%"
+    submission_count = connection.execute("SELECT COUNT(*) FROM submission WHERE path LIKE ?", (demo_like,)).fetchone()[0]
+    favorite_count = connection.execute("SELECT COUNT(*) FROM favorite WHERE path LIKE ?", (demo_like,)).fetchone()[0]
+    collection_count = connection.execute("SELECT COUNT(*) FROM collection WHERE path LIKE ?", (demo_like,)).fetchone()[0]
     watch_later_count = connection.execute(
-        "SELECT COUNT(*) FROM watch_later WHERE path LIKE ?", (f"{DEMO_PATH_PREFIX}%",)
+        "SELECT COUNT(*) FROM watch_later WHERE path LIKE ?", (demo_like,)
     ).fetchone()[0]
-    video_count = connection.execute("SELECT COUNT(*) FROM video WHERE path LIKE ?", (f"{DEMO_PATH_PREFIX}%",)).fetchone()[0]
+    video_count = connection.execute("SELECT COUNT(*) FROM video WHERE path LIKE ?", (demo_like,)).fetchone()[0]
     hidden_count = connection.execute(
-        "SELECT COUNT(*) FROM submission WHERE path LIKE ? AND hidden = 1", (f"{DEMO_PATH_PREFIX}%",)
+        "SELECT COUNT(*) FROM submission WHERE path LIKE ? AND hidden = 1", (demo_like,)
     ).fetchone()[0]
     operator_candidate_count = connection.execute(
         "SELECT COUNT(*) FROM operator_candidate WHERE task_id = ?",
@@ -1559,16 +1584,16 @@ def report_seed(connection: sqlite3.Connection) -> None:
     state_rows = connection.execute(
         """
         SELECT
-            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x7fff) = 0 AND deleted_at IS NULL THEN 1 ELSE 0 END),
-            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x7fff) <> 0 AND (download_status & 0x7fff) <> 0x7fff AND deleted_at IS NULL THEN 1 ELSE 0 END),
-            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x7fff) = 0x7fff AND deleted_at IS NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x3ffff) = 0 AND deleted_at IS NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x3ffff) <> 0 AND (download_status & 0x3ffff) <> 0x3ffff AND deleted_at IS NULL THEN 1 ELSE 0 END),
+            SUM(CASE WHEN valid = 1 AND should_download = 1 AND (download_status & 0x3ffff) = 0x3ffff AND deleted_at IS NULL THEN 1 ELSE 0 END),
             SUM(CASE WHEN valid = 1 AND should_download = 0 AND deleted_at IS NULL THEN 1 ELSE 0 END),
             SUM(CASE WHEN valid = 0 AND should_download = 1 AND deleted_at IS NULL THEN 1 ELSE 0 END),
             SUM(CASE WHEN deleted_at IS NOT NULL THEN 1 ELSE 0 END)
         FROM video
         WHERE path LIKE ?
         """,
-        (f"{DEMO_PATH_PREFIX}%",),
+        (demo_like,),
     ).fetchone()
     state_labels = ("waiting", "failed", "completed", "skipped", "invalid", "deleted")
     states = ", ".join(f"{label}={value}" for label, value in zip(state_labels, state_rows))
@@ -1599,6 +1624,7 @@ def main() -> int:
             print(f"Cleaned demo data from {db_path}: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
         else:
             seed_database(connection)
+            absolutize_demo_paths(connection, db_path)
             report_seed(connection)
             print(f"Database: {db_path}")
     except (SeedError, sqlite3.Error, ValueError) as error:

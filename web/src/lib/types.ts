@@ -276,7 +276,20 @@ export interface VideoSourceDetail {
 	filterOption: FilterOption | null;
 	useDynamicApi: boolean | null;
 	enabled: boolean;
+	saveOptions: SaveOptions | null;
 	latestRowAt: string | null;
+}
+
+export interface SaveOptions {
+	videoFile: boolean;
+	cover: boolean;
+	title: boolean;
+	description: boolean;
+	videoSnapshot: boolean;
+	upperAvatar: boolean;
+	upperInfo: boolean;
+	danmaku: boolean;
+	subtitle: boolean;
 }
 
 export interface VideoSourcesDetailsResponse {
@@ -471,6 +484,7 @@ export interface UpdateVideoSourceRequest {
 	rule?: Rule | null;
 	filterOption?: FilterOption | null;
 	useDynamicApi?: boolean | null;
+	saveOptions?: SaveOptions;
 }
 
 export interface Credential {

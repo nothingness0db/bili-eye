@@ -1,4 +1,5 @@
 use bili_sync_entity::rule::Rule;
+use bili_sync_entity::save_options::SaveOptions;
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
@@ -89,7 +90,7 @@ pub struct ResetFilteredVideoStatusRequest {
 
 #[derive(Deserialize, Validate)]
 pub struct StatusUpdate {
-    #[validate(range(min = 0, max = 4))]
+    #[validate(range(min = 0, max = 5))]
     pub status_index: usize,
     #[validate(custom(function = "crate::utils::validation::validate_status_value"))]
     pub status_value: u32,
@@ -208,6 +209,7 @@ pub struct UpdateVideoSourceRequest {
     pub rule: Option<Rule>,
     pub filter_option: Option<FilterOption>,
     pub use_dynamic_api: Option<bool>,
+    pub save_options: Option<SaveOptions>,
 }
 
 #[derive(Serialize, Deserialize)]

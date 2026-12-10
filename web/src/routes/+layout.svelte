@@ -29,7 +29,7 @@
 <Toaster position="top-center" duration={3000} />
 <Sidebar.Provider>
 	<AppSidebar />
-	<Sidebar.Inset class="flex flex-col" style="height: calc(100vh - 1rem)">
+	<Sidebar.Inset class="flex min-w-0 flex-1 flex-col" style="height: calc(100vh - 1rem)">
 		<header class="app-shell__header flex shrink-0 items-center gap-2">
 			<div class="app-shell__header-inner flex items-center gap-2">
 				<Sidebar.Trigger class="-ml-1" />
@@ -39,7 +39,7 @@
 		</header>
 		<div
 			bind:this={main}
-			class="app-shell__content w-full overflow-y-auto"
+			class="app-shell__content min-w-0 flex-1 overflow-y-auto"
 			class:app-shell__content--fixed={page.url.pathname.startsWith('/operator')}
 			style="scrollbar-width: thin; scrollbar-gutter: stable !important;"
 			id="main"

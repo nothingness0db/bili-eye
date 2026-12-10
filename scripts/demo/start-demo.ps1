@@ -174,7 +174,7 @@ $viteError = Join-Path $Runtime "vite.err.log"
 $node = (Get-Command node).Source
 $web = Start-Process `
     -FilePath $node `
-    -ArgumentList @($ViteEntry, "--host", "0.0.0.0", "--port", "$WebPort") `
+        -ArgumentList @($ViteEntry, "--host", "0.0.0.0", "--port", "$WebPort", "--force") `
     -WorkingDirectory (Join-Path $Root "web") `
     -WindowStyle Hidden `
     -RedirectStandardOutput $viteLog `

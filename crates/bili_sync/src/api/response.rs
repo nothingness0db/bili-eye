@@ -1,4 +1,5 @@
 use bili_sync_entity::rule::Rule;
+use bili_sync_entity::save_options::SaveOptions;
 use bili_sync_entity::*;
 use sea_orm::prelude::DateTime;
 use sea_orm::{DerivePartialModel, FromQueryResult};
@@ -255,7 +256,7 @@ fn serde_video_download_status<S>(status: &u32, serializer: S) -> Result<S::Ok, 
 where
     S: serde::Serializer,
 {
-    let status: [u32; 5] = VideoStatus::from(*status).into();
+    let status: [u32; 6] = VideoStatus::from(*status).into();
     status.serialize(serializer)
 }
 
@@ -443,6 +444,7 @@ pub struct VideoSourceDetail {
     #[serde(default)]
     pub use_dynamic_api: Option<bool>,
     pub enabled: bool,
+    pub save_options: Option<SaveOptions>,
     #[serde(serialize_with = "serialize_optional_utc")]
     pub latest_row_at: Option<DateTime>,
 }

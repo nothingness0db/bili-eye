@@ -28,6 +28,7 @@
 		ApiError,
 		FilterOption,
 		ScannedCollection,
+		SaveOptions,
 		VideoSourceDetail,
 		VideoSourcesDetailsResponse,
 		Rule
@@ -37,6 +38,19 @@
 	import ListRestartIcon from '@lucide/svelte/icons/list-restart';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
 	import FilterOptionEditor from '$lib/components/filter-option-editor.svelte';
+	import SaveOptionsEditor from '$lib/components/save-options-editor.svelte';
+
+	const DEFAULT_SAVE_OPTIONS: SaveOptions = {
+		videoFile: true,
+		cover: true,
+		title: true,
+		description: true,
+		videoSnapshot: true,
+		upperAvatar: true,
+		upperInfo: true,
+		danmaku: true,
+		subtitle: true
+	};
 
 	let videoSourcesData: VideoSourcesDetailsResponse | null = null;
 	let loading = false;
@@ -91,7 +105,8 @@
 		path: '',
 		enabled: false,
 		rule: null as Rule | null,
-		useDynamicApi: null as boolean | null
+		useDynamicApi: null as boolean | null,
+		saveOptions: structuredClone(DEFAULT_SAVE_OPTIONS)
 	};
 
 	// 表单数据
@@ -134,7 +149,8 @@
 			path: source.path,
 			enabled: source.enabled,
 			useDynamicApi: source.useDynamicApi,
-			rule: source.rule
+			rule: source.rule,
+			saveOptions: structuredClone(source.saveOptions ?? DEFAULT_SAVE_OPTIONS)
 		};
 		useCustomFilterOption = source.filterOption !== null;
 		editFilterOption = structuredClone(source.filterOption ?? globalFilterOption!);
@@ -207,7 +223,8 @@
 				enabled: editForm.enabled,
 				rule: editForm.rule,
 				useDynamicApi: editForm.useDynamicApi,
-				filterOption: useCustomFilterOption ? editFilterOption : null
+				filterOption: useCustomFilterOption ? editFilterOption : null,
+				saveOptions: editForm.saveOptions
 			});
 			// 更新本地数据
 			if (videoSourcesData && editingSource) {
@@ -221,6 +238,7 @@
 					rule: editForm.rule,
 					useDynamicApi: editForm.useDynamicApi,
 					filterOption: useCustomFilterOption ? structuredClone(editFilterOption) : null,
+					saveOptions: structuredClone(editForm.saveOptions),
 					ruleDisplay: response.data.ruleDisplay
 				};
 				videoSourcesData = { ...videoSourcesData };
@@ -286,6 +304,10 @@
 	function getSourcesForTab(tabValue: string): VideoSourceDetail[] {
 		if (!videoSourcesData) return [];
 		return videoSourcesData[tabValue as keyof VideoSourcesDetailsResponse] as VideoSourceDetail[];
+	}
+
+	function enabledSaveOptionCount(source: VideoSourceDetail): number {
+		return Object.values(source.saveOptions ?? DEFAULT_SAVE_OPTIONS).filter(Boolean).length;
 	}
 
 	// 打开添加对话框
@@ -479,35 +501,45 @@
 						</div>
 					</div>
 					{#if sources.length > 0}
-						<div class="overflow-x-auto">
+						<div class="hidden overflow-x-auto md:block">
 							<Table.Root>
 								<Table.Header>
 									<Table.Row>
-										<Table.Head class="w-[20%]">名称</Table.Head>
-										<Table.Head class="w-[30%]">下载路径</Table.Head>
-										<Table.Head class="w-[15%]">最新视频时间</Table.Head>
-										<Table.Head class="w-[15%]">过滤规则</Table.Head>
-										<Table.Head class="w-[10%]">启用状态</Table.Head>
-										<Table.Head class="w-[10%] text-right">操作</Table.Head>
+										<Table.Head class="w-[28%] md:w-[20%]">名称</Table.Head>
+										<Table.Head class="w-[28%] md:w-[30%]">下载路径</Table.Head>
+										<Table.Head class="hidden w-[15%] md:table-cell">最新视频时间</Table.Head>
+										<Table.Head class="hidden w-[15%] md:table-cell">过滤规则</Table.Head>
+										<Table.Head class="hidden w-[10%] md:table-cell">启用状态</Table.Head>
+										<Table.Head class="w-[44%] min-w-[8.75rem] text-right md:w-[10%]"
+											>操作</Table.Head
+										>
 									</Table.Row>
 								</Table.Header>
 								<Table.Body>
 									{#each sources as source, index (index)}
 										<Table.Row>
-											<Table.Cell class="font-medium">{source.name}</Table.Cell>
-											<Table.Cell>
+											<Table.Cell class="min-w-0">
+												<div class="space-y-1.5">
+													<div class="font-medium">{source.name}</div>
+													<Badge variant="outline" class="w-fit text-xs">
+														保存 {enabledSaveOptionCount(source)}/9
+													</Badge>
+												</div>
+											</Table.Cell>
+											<Table.Cell class="min-w-0">
 												<div
-													class="bg-secondary hover:bg-secondary/80 flex w-fit cursor-text items-center gap-2 rounded-md px-2.5 py-1.5 transition-colors"
+													class="bg-secondary hover:bg-secondary/80 flex max-w-[28rem] cursor-text items-center gap-2 rounded-md px-2.5 py-1.5 transition-colors"
 												>
 													<FolderIcon class="text-foreground/70 h-3.5 w-3.5 shrink-0" />
 													<span
-														class="text-foreground/70 font-mono text-xs font-medium select-text"
+														class="text-foreground/70 min-w-0 truncate font-mono text-xs font-medium select-text"
+														title={source.path}
 													>
 														{source.path || '未设置'}
 													</span>
 												</div>
 											</Table.Cell>
-											<Table.Cell>
+											<Table.Cell class="hidden md:table-cell">
 												{#if source.latestRowAt}
 													<Badge variant="secondary" class="flex w-fit items-center gap-1.5">
 														{new Date(source.latestRowAt).toLocaleString('zh-CN')}
@@ -518,7 +550,7 @@
 													</Badge>
 												{/if}
 											</Table.Cell>
-											<Table.Cell>
+											<Table.Cell class="hidden md:table-cell">
 												{#if source.rule && source.rule.length > 0}
 													<Tooltip.Root disableHoverableContent={true}>
 														<Tooltip.Trigger>
@@ -539,7 +571,7 @@
 													</Badge>
 												{/if}
 											</Table.Cell>
-											<Table.Cell>
+											<Table.Cell class="hidden md:table-cell">
 												{#if source.enabled}
 													<Badge
 														class="flex w-fit items-center gap-1.5 bg-emerald-700 text-emerald-100"
@@ -626,6 +658,75 @@
 								</Table.Body>
 							</Table.Root>
 						</div>
+						<div class="space-y-3 md:hidden">
+							{#each sources as source, index (index)}
+								<div class="bg-background rounded-lg border p-3">
+									<div class="flex items-start justify-between gap-3">
+										<div class="min-w-0">
+											<div class="truncate font-medium">{source.name}</div>
+											<div class="mt-1 flex items-center gap-2">
+												<Badge variant="outline" class="shrink-0 text-xs">
+													保存 {enabledSaveOptionCount(source)}/9
+												</Badge>
+												{#if source.enabled}
+													<Badge class="shrink-0 bg-emerald-700 text-xs text-emerald-100">
+														已启用
+													</Badge>
+												{:else}
+													<Badge class="shrink-0 bg-rose-700 text-xs text-rose-100">已禁用</Badge>
+												{/if}
+											</div>
+										</div>
+									</div>
+									<div class="text-muted-foreground mt-3 flex min-w-0 items-center gap-2 text-xs">
+										<FolderIcon class="h-3.5 w-3.5 shrink-0" />
+										<span class="truncate font-mono" title={source.path}>
+											{source.path || '未设置'}
+										</span>
+									</div>
+									<div class="mt-3 flex justify-end gap-2">
+										<Button
+											size="sm"
+											variant="outline"
+											aria-label="编辑"
+											onclick={() => openEditDialog(key, source, index)}
+											class="h-8 w-8 p-0"
+										>
+											<SquarePenIcon class="h-3 w-3" />
+										</Button>
+										<Button
+											size="sm"
+											variant="outline"
+											aria-label="重新评估规则"
+											onclick={() => openEvaluateRules(key, source)}
+											class="h-8 w-8 p-0"
+										>
+											<ListRestartIcon class="h-3 w-3" />
+										</Button>
+										<Button
+											size="sm"
+											variant="outline"
+											aria-label="全量更新视频"
+											onclick={() => openFullSyncDialog(key, source)}
+											class="h-8 w-8 p-0"
+										>
+											<RefreshCwIcon class="h-3 w-3" />
+										</Button>
+										{#if activeTab !== 'watch_later'}
+											<Button
+												size="sm"
+												variant="outline"
+												aria-label="删除"
+												onclick={() => openRemoveDialog(key, source, index)}
+												class="h-8 w-8 p-0"
+											>
+												<Trash2Icon class="h-3 w-3" />
+											</Button>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</div>
 					{:else}
 						<div class="flex flex-col items-center justify-center py-12">
 							<svelte:component this={config.icon} class="text-muted-foreground mb-4 h-12 w-12" />
@@ -707,6 +808,16 @@
 						</div>
 					</div>
 				{/if}
+
+				<div class="space-y-3">
+					<div>
+						<Label class="text-sm font-medium">保存内容</Label>
+						<p class="text-muted-foreground mt-1 text-xs">
+							每项独立生效；关闭不会删除已有文件，重新开启后只重置对应下载状态并补齐历史缺失内容。
+						</p>
+					</div>
+					<SaveOptionsEditor bind:value={editForm.saveOptions} disabled={saving} />
+				</div>
 
 				<!-- 规则编辑器 -->
 				<div>

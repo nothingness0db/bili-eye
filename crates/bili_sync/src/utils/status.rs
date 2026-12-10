@@ -186,8 +186,8 @@ impl<const N: usize, C> From<[u32; N]> for Status<N, C> {
     }
 }
 
-/// 包含五个子任务，从前到后依次是：视频封面、视频信息、Up 主头像、Up 主信息、分页下载
-pub type VideoStatus = Status<5, video::Column>;
+/// 包含六个子任务，从前到后依次是：视频封面、视频信息、Up 主头像、Up 主信息、分页下载、视频数据快照
+pub type VideoStatus = Status<6, video::Column>;
 
 impl VideoStatus {
     pub fn query_builder() -> StatusQueryBuilder<{ Self::LEN }, video::Column> {
@@ -225,8 +225,16 @@ impl<const N: usize, C: ColumnTrait> StatusQueryBuilder<N, C> {
     }
 
     pub fn reset_subtask(&self, offset: usize) -> SimpleExpr {
-        assert!(offset < N, "status offset should be less than status length");
-        Expr::col(self.column.as_column_ref()).bit_and(!(STATUS_COMPLETED | (0b111 << (offset * 3))))
+        self.reset_subtasks(&[offset])
+    }
+
+    pub fn reset_subtasks(&self, offsets: &[usize]) -> SimpleExpr {
+        let mut mask = STATUS_COMPLETED;
+        for offset in offsets {
+            assert!(*offset < N, "status offset should be less than status length");
+            mask |= 0b111 << (*offset * 3);
+        }
+        Expr::col(self.column.as_column_ref()).bit_and(!mask)
     }
 
     /// 完成状态：所有子任务的状态都是成功
@@ -309,7 +317,7 @@ mod tests {
     fn test_status_convert() {
         let testcases = [[0, 0, 1], [1, 2, 3], [3, 1, 2], [3, 0, 7]];
         for testcase in testcases.iter() {
-            let status = Status::<3, video::Column>::from(testcase.clone());
+            let status = Status::<3, video::Column>::from(*testcase);
             assert_eq!(<[u32; 3]>::from(status), *testcase);
         }
     }
@@ -318,7 +326,7 @@ mod tests {
     fn test_status_convert_and_update() {
         let testcases = [([0, 0, 1], [1, 7, 7]), ([3, 4, 3], [4, 4, 7]), ([3, 1, 7], [4, 7, 7])];
         for (before, after) in testcases.iter() {
-            let mut status = Status::<3, video::Column>::from(before.clone());
+            let mut status = Status::<3, video::Column>::from(*before);
             status.update_status(&[
                 ExecutionStatus::Failed(anyhow!("")),
                 ExecutionStatus::Succeeded,
@@ -405,5 +413,22 @@ mod tests {
             assert_eq!(<[u32; 5]>::from(reset), expected_reset, "states: {states:?}");
             assert_eq!(reset.get_completed(), expected_reset_completed, "states: {states:?}");
         }
+    }
+
+    #[test]
+    fn video_status_supports_snapshot_as_sixth_subtask() {
+        let mut status = VideoStatus::from([7, 7, 7, 7, 7, 0]);
+        assert!(!status.get_completed());
+        assert_eq!(status.should_run(), [false, false, false, false, false, true]);
+        status.update_status(&[
+            ExecutionStatus::Skipped,
+            ExecutionStatus::Skipped,
+            ExecutionStatus::Skipped,
+            ExecutionStatus::Skipped,
+            ExecutionStatus::Skipped,
+            ExecutionStatus::Succeeded,
+        ]);
+        assert!(status.get_completed());
+        assert_eq!(<[u32; 6]>::from(status), [7, 7, 7, 7, 7, 7]);
     }
 }

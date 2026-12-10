@@ -3,6 +3,7 @@
 use sea_orm::entity::prelude::*;
 
 use crate::rule::Rule;
+use crate::save_options::SaveOptions;
 
 #[derive(Clone, Debug, PartialEq, DeriveEntityModel, Eq)]
 #[sea_orm(table_name = "collection")]
@@ -19,6 +20,7 @@ pub struct Model {
     pub rule: Option<Rule>,
     pub filter_option: Option<Json>,
     pub enabled: bool,
+    pub save_options: Option<SaveOptions>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

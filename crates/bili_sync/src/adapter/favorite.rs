@@ -4,6 +4,7 @@ use std::pin::Pin;
 
 use anyhow::{Result, ensure};
 use bili_sync_entity::rule::Rule;
+use bili_sync_entity::save_options::SaveOptions;
 use bili_sync_entity::*;
 use futures::Stream;
 use sea_orm::ActiveValue::Set;
@@ -49,6 +50,10 @@ impl VideoSource for favorite::Model {
 
     fn filter_option(&self) -> &Option<Json> {
         &self.filter_option
+    }
+
+    fn save_options(&self) -> SaveOptions {
+        self.save_options.clone().unwrap_or_default()
     }
 
     async fn refresh<'a>(

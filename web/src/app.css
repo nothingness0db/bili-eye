@@ -1,5 +1,5 @@
 /* Hallmark · shape: app screen · genre: modern-minimal · theme: Ink / Terrazzo / Vantage (deals 1-3/3, seed local-video-library-workbench-e0a4·124b72fe·2026-12-05·r0) + Folio (by request) · redesign: full
- * nav: existing sidebar shell, retuned · signature: five-segment download ledger · views: cards (default), ledger, covers · states: loading, empty, error, full · colorways: 4 themes x day/night = 8
+ * nav: existing sidebar shell, retuned · signature: six-segment download ledger · views: cards (default), ledger, covers · states: loading, empty, error, full · colorways: 4 themes x day/night = 8
  * axes: Ink paper/night + Terrazzo off-white/charcoal + Vantage daylight/steel + Folio warm-paper/sage · posture: restrained · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4 · weakest: E, three coexisting themes require one DOM and one state vocabulary; shared components carry all three skins through tokens */
 /* Hallmark · answered F4 · filled recipes belong to the current pagination state and destructive confirmation dialogs

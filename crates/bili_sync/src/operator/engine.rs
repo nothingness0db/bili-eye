@@ -1189,6 +1189,7 @@ pub async fn create_favorite_folder(
             rule: Set(None),
             filter_option: Set(None),
             enabled: Set(false),
+            save_options: Set(None),
         }
         .insert(db)
         .await?;

@@ -31,6 +31,7 @@ use crate::bilibili::{BiliClient, Collection, CollectionInfo, CollectionItem, Fa
 use crate::config::{PathSafeTemplate, TEMPLATE, VersionedConfig};
 use crate::task::DownloadTaskManager;
 use crate::utils::rule::FieldEvaluatable;
+use crate::utils::status::{PageStatus, VideoStatus};
 
 pub(super) fn router() -> Router {
     Router::new()
@@ -135,6 +136,7 @@ pub async fn get_video_sources_details(
                 collection::Column::Rule,
                 collection::Column::FilterOption,
                 collection::Column::Enabled,
+                collection::Column::SaveOptions,
                 collection::Column::LatestRowAt
             ])
             .into_model::<VideoSourceDetail>()
@@ -148,6 +150,7 @@ pub async fn get_video_sources_details(
                 favorite::Column::Rule,
                 favorite::Column::FilterOption,
                 favorite::Column::Enabled,
+                favorite::Column::SaveOptions,
                 favorite::Column::LatestRowAt
             ])
             .into_model::<VideoSourceDetail>()
@@ -162,6 +165,7 @@ pub async fn get_video_sources_details(
                 submission::Column::Rule,
                 submission::Column::FilterOption,
                 submission::Column::UseDynamicApi,
+                submission::Column::SaveOptions,
                 submission::Column::LatestRowAt
             ])
             .into_model::<VideoSourceDetail>()
@@ -175,6 +179,7 @@ pub async fn get_video_sources_details(
                 watch_later::Column::Enabled,
                 watch_later::Column::Rule,
                 watch_later::Column::FilterOption,
+                watch_later::Column::SaveOptions,
                 watch_later::Column::LatestRowAt
             ])
             .into_model::<VideoSourceDetail>()
@@ -190,6 +195,7 @@ pub async fn get_video_sources_details(
             rule_display: None,
             use_dynamic_api: None,
             enabled: false,
+            save_options: Some(Default::default()),
             latest_row_at: None,
         })
     }
@@ -199,6 +205,7 @@ pub async fn get_video_sources_details(
                 item.rule_display = Some(rule.to_string());
             }
             item.latest_row_at = item.latest_row_at.filter(|dt| dt.and_utc().timestamp() != 0);
+            item.save_options = Some(item.save_options.clone().unwrap_or_default());
         });
     }
     Ok(ApiResponse::ok(VideoSourcesDetailsResponse {
@@ -233,29 +240,51 @@ pub async fn update_video_source(
 ) -> Result<ApiResponse<UpdateVideoSourceResponse>, ApiError> {
     let rule_display = request.rule.as_ref().map(|rule| rule.to_string());
     let filter_option = request.filter_option.map(serde_json::to_value).transpose()?;
+    let mut save_option_transition = None;
     let active_model = match source_type.as_str() {
         "collections" => collection::Entity::find_by_id(id).one(&db).await?.map(|model| {
+            let previous_save_options = model.save_options.clone().unwrap_or_default();
+            let next_save_options = request
+                .save_options
+                .clone()
+                .unwrap_or_else(|| previous_save_options.clone());
+            save_option_transition = Some((previous_save_options, next_save_options.clone()));
             let mut active_model: collection::ActiveModel = model.into();
             active_model.path = Set(request.path);
             active_model.enabled = Set(request.enabled);
             active_model.rule = Set(request.rule);
             active_model.filter_option = Set(filter_option);
+            active_model.save_options = Set(Some(next_save_options));
             _ActiveModel::Collection(active_model)
         }),
         "favorites" => favorite::Entity::find_by_id(id).one(&db).await?.map(|model| {
+            let previous_save_options = model.save_options.clone().unwrap_or_default();
+            let next_save_options = request
+                .save_options
+                .clone()
+                .unwrap_or_else(|| previous_save_options.clone());
+            save_option_transition = Some((previous_save_options, next_save_options.clone()));
             let mut active_model: favorite::ActiveModel = model.into();
             active_model.path = Set(request.path);
             active_model.enabled = Set(request.enabled);
             active_model.rule = Set(request.rule);
             active_model.filter_option = Set(filter_option);
+            active_model.save_options = Set(Some(next_save_options));
             _ActiveModel::Favorite(active_model)
         }),
         "submissions" => submission::Entity::find_by_id(id).one(&db).await?.map(|model| {
+            let previous_save_options = model.save_options.clone().unwrap_or_default();
+            let next_save_options = request
+                .save_options
+                .clone()
+                .unwrap_or_else(|| previous_save_options.clone());
+            save_option_transition = Some((previous_save_options, next_save_options.clone()));
             let mut active_model: submission::ActiveModel = model.into();
             active_model.path = Set(request.path);
             active_model.enabled = Set(request.enabled);
             active_model.rule = Set(request.rule);
             active_model.filter_option = Set(filter_option);
+            active_model.save_options = Set(Some(next_save_options));
             if let Some(use_dynamic_api) = request.use_dynamic_api {
                 active_model.use_dynamic_api = Set(use_dynamic_api);
             }
@@ -266,11 +295,18 @@ pub async fn update_video_source(
             // 因此此处可能是更新也可能是插入，做个额外的处理
             Some(model) => {
                 // 如果有记录，使用 id 对应的记录更新
+                let previous_save_options = model.save_options.clone().unwrap_or_default();
+                let next_save_options = request
+                    .save_options
+                    .clone()
+                    .unwrap_or_else(|| previous_save_options.clone());
+                save_option_transition = Some((previous_save_options, next_save_options.clone()));
                 let mut active_model: watch_later::ActiveModel = model.into();
                 active_model.path = Set(request.path);
                 active_model.enabled = Set(request.enabled);
                 active_model.rule = Set(request.rule);
                 active_model.filter_option = Set(filter_option);
+                active_model.save_options = Set(Some(next_save_options));
                 Some(_ActiveModel::WatchLater(active_model))
             }
             None => {
@@ -278,11 +314,14 @@ pub async fn update_video_source(
                     None
                 } else {
                     // 如果没有记录且 id 为 1，插入一个新的稍后再看记录
+                    let next_save_options = request.save_options.unwrap_or_default();
+                    save_option_transition = Some((Default::default(), next_save_options.clone()));
                     Some(_ActiveModel::WatchLater(watch_later::ActiveModel {
                         path: Set(request.path),
                         enabled: Set(request.enabled),
                         rule: Set(request.rule),
                         filter_option: Set(filter_option),
+                        save_options: Set(Some(next_save_options)),
                         ..Default::default()
                     }))
                 }
@@ -294,7 +333,93 @@ pub async fn update_video_source(
         return Err(InnerApiError::NotFound(id).into());
     };
     active_model.save(&db).await?;
+    if let Some((previous, next)) = save_option_transition {
+        reset_reenabled_save_subtasks(&source_type, id, &previous, &next, &db).await?;
+    }
     Ok(ApiResponse::ok(UpdateVideoSourceResponse { rule_display }))
+}
+
+async fn reset_reenabled_save_subtasks(
+    source_type: &str,
+    id: i32,
+    previous: &bili_sync_entity::save_options::SaveOptions,
+    next: &bili_sync_entity::save_options::SaveOptions,
+    db: &DatabaseConnection,
+) -> Result<(), ApiError> {
+    let mut video_offsets = Vec::new();
+    if !previous.cover && next.cover {
+        video_offsets.push(0);
+    }
+    if (!previous.title && next.title) || (!previous.description && next.description) {
+        video_offsets.push(1);
+    }
+    if !previous.upper_avatar && next.upper_avatar {
+        video_offsets.push(2);
+    }
+    if !previous.upper_info && next.upper_info {
+        video_offsets.push(3);
+    }
+    if !previous.video_snapshot && next.video_snapshot {
+        video_offsets.push(5);
+    }
+    let mut page_offsets = Vec::new();
+    if !previous.cover && next.cover {
+        page_offsets.push(0);
+    }
+    if !previous.video_file && next.video_file {
+        page_offsets.push(1);
+    }
+    if (!previous.title && next.title) || (!previous.description && next.description) {
+        page_offsets.push(2);
+    }
+    if !previous.danmaku && next.danmaku {
+        page_offsets.push(3);
+    }
+    if !previous.subtitle && next.subtitle {
+        page_offsets.push(4);
+    }
+    if video_offsets.is_empty() && page_offsets.is_empty() {
+        return Ok(());
+    }
+
+    let video_source: Option<VideoSourceEnum> = match source_type {
+        "collections" => collection::Entity::find_by_id(id).one(db).await?.map(Into::into),
+        "favorites" => favorite::Entity::find_by_id(id).one(db).await?.map(Into::into),
+        "submissions" => submission::Entity::find_by_id(id).one(db).await?.map(Into::into),
+        "watch_later" => watch_later::Entity::find_by_id(id).one(db).await?.map(Into::into),
+        _ => return Err(InnerApiError::BadRequest("Invalid video source type".to_string()).into()),
+    };
+    let Some(video_source) = video_source else {
+        return Err(InnerApiError::NotFound(id).into());
+    };
+    let txn = db.begin().await?;
+    if !video_offsets.is_empty() {
+        video::Entity::update_many()
+            .filter(video_source.filter_expr())
+            .col_expr(
+                video::Column::DownloadStatus,
+                VideoStatus::query_builder().reset_subtasks(&video_offsets),
+            )
+            .exec(&txn)
+            .await?;
+    }
+    if !page_offsets.is_empty() {
+        let video_ids = video::Entity::find()
+            .filter(video_source.filter_expr())
+            .select_only()
+            .column(video::Column::Id)
+            .into_query();
+        page::Entity::update_many()
+            .filter(page::Column::VideoId.in_subquery(video_ids))
+            .col_expr(
+                page::Column::DownloadStatus,
+                PageStatus::query_builder().reset_subtasks(&page_offsets),
+            )
+            .exec(&txn)
+            .await?;
+    }
+    txn.commit().await?;
+    Ok(())
 }
 
 pub async fn remove_video_source(
@@ -675,6 +800,7 @@ pub async fn insert_submission(
 #[cfg(test)]
 mod tests {
     use axum::response::IntoResponse;
+    use bili_sync_entity::save_options::SaveOptions;
     use bili_sync_migration::{Migrator, MigratorTrait};
     use sea_orm::Database;
 
@@ -745,13 +871,262 @@ mod tests {
         assert_eq!(json["data"]["submission"].as_array().unwrap().len(), 1);
         assert_eq!(json["data"]["hidden_submission"][0]["id"], 2);
 
-        // 回滚模型服务、Operator 与隐藏标记迁移，投稿来源本体保留；重新升级后默认恢复可见。
-        Migrator::down(&db, Some(3)).await?;
-        Migrator::up(&db, Some(3)).await?;
+        // 回滚新保存配置、模型服务、Operator 与隐藏标记迁移，投稿来源本体保留；重新升级后默认恢复可见。
+        Migrator::down(&db, Some(4)).await?;
+        Migrator::up(&db, Some(4)).await?;
         assert_eq!(submission::Entity::find().count(&db).await?, 2);
         assert!(!submission::Entity::find_by_id(2).one(&db).await?.unwrap().hidden);
         db.close().await?;
         tokio::fs::remove_file(path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn save_options_persist_for_all_sources_and_reenable_resets_only_affected_tasks() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("bili-sync-save-options-{}.sqlite", uuid::Uuid::new_v4()));
+        let url = format!("sqlite:{}?mode=rwc", path.display());
+        let db = Database::connect(&url).await?;
+        Migrator::up(&db, None).await?;
+        let now = chrono::Utc::now().naive_utc();
+
+        favorite::ActiveModel {
+            id: Set(1),
+            f_id: Set(1),
+            name: Set("favorite".into()),
+            path: Set("/test/favorite".into()),
+            created_at: Set(String::new()),
+            latest_row_at: Set(now),
+            rule: Set(None),
+            filter_option: Set(None),
+            enabled: Set(true),
+            save_options: Set(None),
+        }
+        .insert(&db)
+        .await?;
+        collection::ActiveModel {
+            id: Set(1),
+            s_id: Set(1),
+            m_id: Set(1),
+            name: Set("collection".into()),
+            r#type: Set(1),
+            path: Set("/test/collection".into()),
+            created_at: Set(String::new()),
+            latest_row_at: Set(now),
+            rule: Set(None),
+            filter_option: Set(None),
+            enabled: Set(true),
+            save_options: Set(None),
+        }
+        .insert(&db)
+        .await?;
+        submission_fixture(1, "submission").insert(&db).await?;
+        watch_later::ActiveModel {
+            id: Set(1),
+            path: Set("/test/watch-later".into()),
+            created_at: Set(String::new()),
+            latest_row_at: Set(now),
+            rule: Set(None),
+            filter_option: Set(None),
+            enabled: Set(true),
+            save_options: Set(None),
+        }
+        .insert(&db)
+        .await?;
+
+        let all_disabled = SaveOptions {
+            video_file: false,
+            cover: false,
+            title: false,
+            description: false,
+            video_snapshot: false,
+            upper_avatar: false,
+            upper_info: false,
+            danmaku: false,
+            subtitle: false,
+        };
+        for (source_type, id) in [
+            ("favorites", 1),
+            ("collections", 1),
+            ("submissions", 1),
+            ("watch_later", 1),
+        ] {
+            update_video_source(
+                Path((source_type.to_string(), id)),
+                Extension(db.clone()),
+                ValidatedJson(UpdateVideoSourceRequest {
+                    path: format!("/test/{source_type}"),
+                    enabled: true,
+                    rule: None,
+                    filter_option: None,
+                    use_dynamic_api: Some(false),
+                    save_options: Some(all_disabled.clone()),
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{source_type} save options should update"));
+        }
+
+        let expected = SaveOptions::default();
+        let video_status = VideoStatus::from([7, 7, 7, 7, 7, 7]).into();
+        let page_status = PageStatus::from([7, 7, 7, 7, 7]).into();
+        for (video_id, collection_id, favorite_id, submission_id, watch_later_id) in [
+            (1, None, Some(1), None, None),
+            (2, Some(1), None, None, None),
+            (3, None, None, Some(1), None),
+            (4, None, None, None, Some(1)),
+        ] {
+            video::ActiveModel {
+                id: Set(video_id),
+                collection_id: Set(collection_id),
+                favorite_id: Set(favorite_id),
+                submission_id: Set(submission_id),
+                watch_later_id: Set(watch_later_id),
+                upper_id: Set(1),
+                upper_name: Set("upper".into()),
+                upper_face: Set(String::new()),
+                name: Set("video".into()),
+                path: Set(String::new()),
+                category: Set(2),
+                bvid: Set(format!("BV{video_id}")),
+                intro: Set(String::new()),
+                cover: Set(String::new()),
+                ctime: Set(now),
+                pubtime: Set(now),
+                favtime: Set(now),
+                download_status: Set(video_status),
+                valid: Set(true),
+                should_download: Set(true),
+                single_page: Set(Some(true)),
+                created_at: Set(String::new()),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await?;
+        }
+        for video_id in 1..=4 {
+            page::ActiveModel {
+                id: Set(video_id),
+                video_id: Set(video_id),
+                cid: Set(i64::from(video_id)),
+                pid: Set(1),
+                name: Set("page".into()),
+                duration: Set(1),
+                download_status: Set(page_status),
+                created_at: Set(String::new()),
+                ..Default::default()
+            }
+            .insert(&db)
+            .await?;
+        }
+
+        update_video_source(
+            Path(("favorites".to_string(), 1)),
+            Extension(db.clone()),
+            ValidatedJson(UpdateVideoSourceRequest {
+                path: "/test/favorites".into(),
+                enabled: true,
+                rule: None,
+                filter_option: None,
+                use_dynamic_api: None,
+                save_options: Some(expected.clone()),
+            }),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("favorite save options should re-enable"));
+        assert_eq!(
+            <[u32; 6]>::from(VideoStatus::from(
+                video::Entity::find_by_id(1).one(&db).await?.unwrap().download_status
+            )),
+            [0, 0, 0, 0, 7, 0]
+        );
+        assert_eq!(
+            <[u32; 5]>::from(PageStatus::from(
+                page::Entity::find_by_id(1).one(&db).await?.unwrap().download_status
+            )),
+            [0, 0, 0, 0, 0]
+        );
+        // 其余三个源未发生开关变化，状态不能被连带重置。
+        assert_eq!(
+            video::Entity::find_by_id(2).one(&db).await?.unwrap().download_status,
+            video_status
+        );
+        assert_eq!(
+            page::Entity::find_by_id(2).one(&db).await?.unwrap().download_status,
+            page_status
+        );
+        db.close().await?;
+
+        let db = Database::connect(&url).await?;
+        let response = get_video_sources_details(Extension(db.clone()))
+            .await
+            .unwrap_or_else(|_| panic!("video source details should reload"))
+            .into_response();
+        let json: serde_json::Value =
+            serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 16384).await?)?;
+        for key in ["favorites", "collections", "submissions", "watch_later"] {
+            let source = json["data"][key].as_array().unwrap().first().unwrap();
+            assert_eq!(source["saveOptions"]["videoFile"], key == "favorites");
+            assert_eq!(source["saveOptions"]["subtitle"], key == "favorites");
+        }
+        db.close().await?;
+        tokio::fs::remove_file(path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn save_options_migration_backfills_nulls_and_reenables_snapshot_without_rerunning_existing_tasks()
+    -> Result<()> {
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        let now = chrono::Utc::now().naive_utc();
+        favorite::ActiveModel {
+            f_id: Set(1),
+            name: Set("legacy".into()),
+            path: Set("/test/legacy".into()),
+            created_at: Set(String::new()),
+            latest_row_at: Set(now),
+            rule: Set(None),
+            filter_option: Set(None),
+            enabled: Set(true),
+            save_options: Set(None),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
+        video::ActiveModel {
+            favorite_id: Set(Some(1)),
+            upper_id: Set(1),
+            upper_name: Set("upper".into()),
+            upper_face: Set(String::new()),
+            name: Set("legacy".into()),
+            path: Set(String::new()),
+            category: Set(2),
+            bvid: Set("BVlegacySaveOptions".into()),
+            intro: Set(String::new()),
+            cover: Set(String::new()),
+            ctime: Set(now),
+            pubtime: Set(now),
+            favtime: Set(now),
+            download_status: Set(0x8000_7fff),
+            valid: Set(true),
+            should_download: Set(true),
+            single_page: Set(Some(true)),
+            created_at: Set(String::new()),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
+
+        Migrator::down(&db, Some(1)).await?;
+        Migrator::up(&db, Some(1)).await?;
+        let favorite = favorite::Entity::find_by_id(1).one(&db).await?.unwrap();
+        assert_eq!(favorite.save_options, None);
+        let video = video::Entity::find_by_id(1).one(&db).await?.unwrap();
+        assert_eq!(
+            <[u32; 6]>::from(VideoStatus::from(video.download_status)),
+            [7, 7, 7, 7, 7, 0],
+            "migration must preserve all existing work and only reopen the new snapshot task"
+        );
         Ok(())
     }
 }

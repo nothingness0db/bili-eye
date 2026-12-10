@@ -135,6 +135,19 @@ fn sign_request(req: &mut reqwest::Request, mixin_key: &str, timestamp: i64) -> 
     Ok(())
 }
 
+/// 调试构建允许把视频相关 API 指向 loopback 夹具服务；发布构建始终使用正式地址。
+pub(crate) fn video_api_url(path: &str) -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(base) = std::env::var("BILI_EYE_VIDEO_FIXTURE_URL")
+        && (base.starts_with("http://127.0.0.1:")
+            || base.starts_with("http://localhost:")
+            || base.starts_with("http://[::1]:"))
+    {
+        return format!("{}{}", base.trim_end_matches('/'), path);
+    }
+    format!("https://api.bilibili.com{path}")
+}
+
 #[derive(Debug, serde::Deserialize)]
 #[serde(untagged)]
 /// 注意此处的顺序是有要求的，因为对于 untagged 的 enum 来说，serde 会按照顺序匹配
@@ -269,7 +282,7 @@ mod tests {
                 sid: "4523".to_string(),
                 collection_type: CollectionType::Season,
             },
-            &credential,
+            credential,
         );
         let videos = collection
             .into_video_stream()
@@ -280,7 +293,7 @@ mod tests {
         assert!(videos.iter().all(|v| matches!(v, VideoInfo::Collection { .. })));
         assert!(videos.iter().rev().is_sorted_by_key(|v| v.release_datetime()));
         // 测试收藏夹
-        let favorite = FavoriteList::new(&bili_client, "3144336058".to_string(), &credential);
+        let favorite = FavoriteList::new(&bili_client, "3144336058".to_string(), credential);
         let videos = favorite
             .into_video_stream()
             .take(20)
@@ -290,7 +303,7 @@ mod tests {
         assert!(videos.iter().all(|v| matches!(v, VideoInfo::Favorite { .. })));
         assert!(videos.iter().rev().is_sorted_by_key(|v| v.release_datetime()));
         // 测试稍后再看
-        let watch_later = WatchLater::new(&bili_client, &credential);
+        let watch_later = WatchLater::new(&bili_client, credential);
         let videos = watch_later
             .into_video_stream()
             .take(20)
@@ -300,7 +313,7 @@ mod tests {
         assert!(videos.iter().all(|v| matches!(v, VideoInfo::WatchLater { .. })));
         assert!(videos.iter().rev().is_sorted_by_key(|v| v.release_datetime()));
         // 测试投稿
-        let submission = Submission::new(&bili_client, "956761".to_string(), &credential);
+        let submission = Submission::new(&bili_client, "956761".to_string(), credential);
         let videos = submission
             .into_video_stream()
             .take(20)
@@ -310,7 +323,7 @@ mod tests {
         assert!(videos.iter().all(|v| matches!(v, VideoInfo::Submission { .. })));
         assert!(videos.iter().rev().is_sorted_by_key(|v| v.release_datetime()));
         // 测试动态
-        let dynamic = Dynamic::new(&bili_client, "659898".to_string(), &credential);
+        let dynamic = Dynamic::new(&bili_client, "659898".to_string(), credential);
         let videos = dynamic
             .into_video_stream()
             .take(20)
@@ -334,7 +347,7 @@ mod tests {
             .into_mixin_key()
             .context("no mixin key")?;
         set_global_mixin_key(mixin_key);
-        let video = Video::new(&bili_client, "BV1gLfnY8E6D", &credential);
+        let video = Video::new(&bili_client, "BV1gLfnY8E6D", credential);
         let pages = video.get_pages().await?;
         println!("pages: {:?}", pages);
         let subtitles = video.get_subtitles(&pages[0]).await?;

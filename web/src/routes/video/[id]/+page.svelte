@@ -273,7 +273,7 @@
 				video={videoData.video}
 				mode="detail"
 				showActions={false}
-				taskNames={['视频封面', '视频信息', 'UP 主头像', 'UP 主信息', '分页下载']}
+				taskNames={['视频封面', '视频信息', 'UP 主头像', 'UP 主信息', '分页下载', '视频数据快照']}
 				bind:resetDialogOpen
 				bind:resetting
 				bind:clearAndResetDialogOpen

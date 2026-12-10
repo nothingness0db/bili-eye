@@ -24,6 +24,8 @@ pub struct Movie<'a> {
     pub uppers: Vec<EntityUpper<i64, &'a str>>,
     pub premiered: NaiveDateTime,
     pub tags: Option<Vec<String>>,
+    pub include_title: bool,
+    pub include_plot: bool,
 }
 
 pub struct TVShow<'a> {
@@ -33,6 +35,8 @@ pub struct TVShow<'a> {
     pub uppers: Vec<EntityUpper<i64, &'a str>>,
     pub premiered: NaiveDateTime,
     pub tags: Option<Vec<String>>,
+    pub include_title: bool,
+    pub include_plot: bool,
 }
 
 pub struct Upper {
@@ -43,9 +47,32 @@ pub struct Upper {
 pub struct Episode<'a> {
     pub name: &'a str,
     pub pid: String,
+    pub include_title: bool,
+    pub include_plot: bool,
 }
 
 impl NFO<'_> {
+    pub fn with_fields(self, include_title: bool, include_plot: bool) -> Self {
+        match self {
+            NFO::Movie(mut movie) => {
+                movie.include_title = include_title;
+                movie.include_plot = include_plot;
+                NFO::Movie(movie)
+            }
+            NFO::TVShow(mut tvshow) => {
+                tvshow.include_title = include_title;
+                tvshow.include_plot = include_plot;
+                NFO::TVShow(tvshow)
+            }
+            NFO::Episode(mut episode) => {
+                episode.include_title = include_title;
+                episode.include_plot = include_plot;
+                NFO::Episode(episode)
+            }
+            upper => upper,
+        }
+    }
+
     pub async fn generate_nfo(self) -> Result<String> {
         let mut buffer = r#"<?xml version="1.0" encoding="utf-8" standalone="yes"?>
 "#
@@ -75,15 +102,19 @@ impl NFO<'_> {
         writer
             .create_element("movie")
             .write_inner_content_async::<_, _, Error>(|writer| async move {
-                writer
-                    .create_element("plot")
-                    .write_cdata_content_async(BytesCData::new(Self::format_plot(movie.bvid, movie.intro)))
-                    .await?;
+                if movie.include_plot {
+                    writer
+                        .create_element("plot")
+                        .write_cdata_content_async(BytesCData::new(Self::format_plot(movie.bvid, movie.intro)))
+                        .await?;
+                }
                 writer.create_element("outline").write_empty_async().await?;
-                writer
-                    .create_element("title")
-                    .write_text_content_async(BytesText::new(movie.name))
-                    .await?;
+                if movie.include_title {
+                    writer
+                        .create_element("title")
+                        .write_text_content_async(BytesText::new(movie.name))
+                        .await?;
+                }
                 for upper in movie.uppers {
                     writer
                         .create_element("actor")
@@ -135,15 +166,19 @@ impl NFO<'_> {
         writer
             .create_element("tvshow")
             .write_inner_content_async::<_, _, Error>(|writer| async move {
-                writer
-                    .create_element("plot")
-                    .write_cdata_content_async(BytesCData::new(Self::format_plot(tvshow.bvid, tvshow.intro)))
-                    .await?;
+                if tvshow.include_plot {
+                    writer
+                        .create_element("plot")
+                        .write_cdata_content_async(BytesCData::new(Self::format_plot(tvshow.bvid, tvshow.intro)))
+                        .await?;
+                }
                 writer.create_element("outline").write_empty_async().await?;
-                writer
-                    .create_element("title")
-                    .write_text_content_async(BytesText::new(tvshow.name))
-                    .await?;
+                if tvshow.include_title {
+                    writer
+                        .create_element("title")
+                        .write_text_content_async(BytesText::new(tvshow.name))
+                        .await?;
+                }
                 for upper in tvshow.uppers {
                     writer
                         .create_element("actor")
@@ -225,10 +260,12 @@ impl NFO<'_> {
             .write_inner_content_async::<_, _, Error>(|writer| async move {
                 writer.create_element("plot").write_empty_async().await?;
                 writer.create_element("outline").write_empty_async().await?;
-                writer
-                    .create_element("title")
-                    .write_text_content_async(BytesText::new(episode.name))
-                    .await?;
+                if episode.include_title {
+                    writer
+                        .create_element("title")
+                        .write_text_content_async(BytesText::new(episode.name))
+                        .await?;
+                }
                 writer
                     .create_element("season")
                     .write_text_content_async(BytesText::new("1"))
@@ -253,6 +290,7 @@ impl NFO<'_> {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
@@ -321,7 +359,7 @@ mod tests {
 </tvshow>"#,
         );
         assert_eq!(
-            NFO::Upper(((&video, &video.uppers().next().unwrap())).to_nfo(NFOTimeType::FavTime))
+            NFO::Upper((&video, &video.uppers().next().unwrap()).to_nfo(NFOTimeType::FavTime))
                 .generate_nfo()
                 .await
                 .unwrap(),
@@ -354,6 +392,22 @@ mod tests {
     <episode>3</episode>
 </episodedetails>"#,
         );
+
+        let plot_only = NFO::Movie((&video).to_nfo(NFOTimeType::FavTime))
+            .with_fields(false, true)
+            .generate_nfo()
+            .await
+            .unwrap();
+        assert!(!plot_only.contains("<title>name</title>"));
+        assert!(plot_only.contains("<plot>"));
+
+        let title_only = NFO::Movie((&video).to_nfo(NFOTimeType::FavTime))
+            .with_fields(true, false)
+            .generate_nfo()
+            .await
+            .unwrap();
+        assert!(title_only.contains("<title>name</title>"));
+        assert!(!title_only.contains("<plot>"));
     }
 }
 
@@ -373,6 +427,8 @@ impl<'a> ToNFO<'a, Movie<'a>> for &'a video::Model {
                 NFOTimeType::PubTime => self.pubtime,
             },
             tags: self.tags.as_ref().map(|tags| tags.clone().into()),
+            include_title: true,
+            include_plot: true,
         }
     }
 }
@@ -389,6 +445,8 @@ impl<'a> ToNFO<'a, TVShow<'a>> for &'a video::Model {
                 NFOTimeType::PubTime => self.pubtime,
             },
             tags: self.tags.as_ref().map(|tags| tags.clone().into()),
+            include_title: true,
+            include_plot: true,
         }
     }
 }
@@ -407,6 +465,8 @@ impl<'a> ToNFO<'a, Episode<'a>> for &'a page::Model {
         Episode {
             name: &self.name,
             pid: self.pid.to_string(),
+            include_title: true,
+            include_plot: false,
         }
     }
 }
