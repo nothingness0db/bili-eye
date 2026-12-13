@@ -33,6 +33,8 @@ pub struct Model {
     pub valid: bool,
     /// 手动标记重新同步评论
     pub rescan_reply: bool,
+    /// 评论接口不可用不代表原动态已删除。
+    pub reply_unavailable: bool,
     /// 评论分页断点（顶级游标、待处理楼中楼和本次扫描见过的评论 id）
     pub reply_sync_state: Option<Json>,
     /// 最近一次尝试同步评论的时间，用于重扫队列轮转

@@ -10,7 +10,7 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog/index.js';
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 	import CircleCheckBigIcon from '@lucide/svelte/icons/circle-check-big';
-	import CircleXIcon from '@lucide/svelte/icons/circle-x';
+
 	import FolderIcon from '@lucide/svelte/icons/folder';
 	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -26,6 +26,27 @@
 
 	let dynamicSources: DynamicSourceDetail[] = [];
 	let loading = false;
+	let failed = false;
+	let enabling: number | null = null;
+	async function enableSource(source: DynamicSourceDetail) {
+		if (enabling !== null) return;
+		enabling = source.id;
+		try {
+			await api.updateDynamicSource(source.id, {
+				path: source.path,
+				enabled: true,
+				syncReply: source.syncReply
+			});
+			dynamicSources = dynamicSources.map((s) =>
+				s.id === source.id ? { ...s, enabled: true } : s
+			);
+			toast.success('已启用，下轮任务将同步');
+		} catch (error) {
+			toast.error('启用失败', { description: (error as ApiError).message });
+		} finally {
+			enabling = null;
+		}
+	}
 
 	// 添加对话框
 	let showAddDialog = false;
@@ -46,10 +67,12 @@
 
 	async function loadDynamicSources() {
 		loading = true;
+		failed = false;
 		try {
 			const response = await api.getDynamicSources();
 			dynamicSources = response.data;
 		} catch (error) {
+			failed = true;
 			toast.error('加载动态源失败', {
 				description: (error as ApiError).message
 			});
@@ -94,7 +117,7 @@
 				path: addForm.path,
 				sync_reply: addForm.sync_reply
 			});
-			toast.success('添加成功');
+			toast.success('已添加，尚未启用。请在列表中点击「启用」。');
 			showAddDialog = false;
 			loadDynamicSources();
 		} catch (error) {
@@ -193,7 +216,13 @@
 				添加动态源
 			</Button>
 		</div>
-		{#if dynamicSources.length > 0}
+		{#if failed}
+			<p role="alert">
+				动态源加载失败。<Button size="sm" variant="outline" onclick={loadDynamicSources}
+					>重试</Button
+				>
+			</p>
+		{:else if dynamicSources.length > 0}
 			<div class="overflow-x-auto">
 				<Table.Root>
 					<Table.Header>
@@ -213,7 +242,9 @@
 								<Table.Cell class="font-medium">
 									<div class="flex items-center gap-2">
 										<UserIcon class="text-muted-foreground h-4 w-4" />
-										{source.upperName}
+										<a class="hover:underline" href={`/dynamic-sources/${source.id}`}
+											>{source.upperName}</a
+										>
 										<span class="text-muted-foreground text-xs">({source.upperId})</span>
 									</div>
 								</Table.Cell>
@@ -254,10 +285,13 @@
 											已启用
 										</Badge>
 									{:else}
-										<Badge class="flex w-fit items-center gap-1.5 bg-rose-700 text-rose-100">
-											<CircleXIcon class="h-3 w-3" />
-											已禁用
-										</Badge>
+										<Button
+											size="sm"
+											variant="outline"
+											disabled={enabling !== null}
+											onclick={() => enableSource(source)}
+											>{enabling === source.id ? '启用中…' : '启用'}</Button
+										>
 									{/if}
 								</Table.Cell>
 								<Table.Cell class="text-right">
@@ -273,7 +307,7 @@
 											</Button>
 										</Tooltip.Trigger>
 										<Tooltip.Content>
-											<p class="text-xs">数据图表</p>
+											<p>查看动态、统计和资料历史</p>
 										</Tooltip.Content>
 									</Tooltip.Root>
 									<Tooltip.Root disableHoverableContent={true}>
@@ -359,8 +393,7 @@
 					<Label class="text-sm font-medium">同步该 UP 主动态下的评论</Label>
 				</div>
 				<p class="text-muted-foreground text-xs">
-					动态同步包含正文、图片、点赞/评论/转发数、原始
-					JSON；开启评论后还会拉取全部评论及楼中楼回复。
+					新动态源默认暂停，请在添加后点击「启用」。正文和互动数据按归档时保存，评论同步包括楼中楼。
 				</p>
 			</div>
 			<div class="mt-6 flex justify-end gap-2">

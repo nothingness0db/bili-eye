@@ -274,7 +274,7 @@ impl BiliClient {
                 Ok(FavoriteFolder {
                     id: required_i64(item, "id")?,
                     name: optional_string(item, "title"),
-                    media_count: item["media_count"].as_i64().unwrap_or(0),
+                    media_count: required_i64(item, "media_count")?,
                     privacy: item["attr"].as_i64().unwrap_or(0),
                     cover: optional_string(item, "cover"),
                 })

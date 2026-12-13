@@ -79,6 +79,8 @@ pub struct DynamicListItem {
     pub reply_sync_started: bool,
     #[serde(serialize_with = "serialize_optional_utc")]
     pub reply_synced_at: Option<DateTime>,
+    pub reply_unavailable: bool,
+    pub can_rescan: bool,
 }
 
 #[derive(Serialize)]
@@ -86,6 +88,8 @@ pub struct DynamicListItem {
 pub struct DynamicDynamicsResponse {
     pub dynamics: Vec<DynamicListItem>,
     pub total_count: u64,
+    pub source_enabled: bool,
+    pub sync_reply: bool,
 }
 
 #[derive(Serialize)]
@@ -508,6 +512,8 @@ mod tests {
             valid: true,
             reply_sync_started: false,
             reply_synced_at: Some(time),
+            reply_unavailable: false,
+            can_rescan: true,
         };
         let detail = DynamicDetailResponse {
             id: "1".into(),

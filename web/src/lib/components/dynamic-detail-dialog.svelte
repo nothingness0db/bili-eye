@@ -52,8 +52,8 @@
 		sequence += 1;
 	});
 
-	function statCount(stat: Record<string, unknown>, key: string): number {
-		return (stat[key] as { count?: number } | undefined)?.count ?? 0;
+	function statCount(stat: Record<string, unknown> | null, key: string): number | string {
+		return (stat?.[key] as { count?: number } | undefined)?.count ?? '未采集';
 	}
 	function countReplies(replies: ReplyItem[]): number {
 		return replies.reduce((count, reply) => count + 1 + countReplies(reply.subReplies), 0);
@@ -83,6 +83,7 @@
 					<span class="text-muted-foreground">
 						{new Date(detail.pubTs).toLocaleString('zh-CN')}
 					</span>
+					<span class="text-muted-foreground text-xs">归档时快照</span>
 					<Badge variant="secondary" class="flex items-center gap-1">
 						<MessagesSquareIcon class="h-3 w-3" />
 						评论 {statCount(detail.stat, 'comment')}
@@ -126,13 +127,13 @@
 					</div>
 				{/if}
 				<!-- 评论树 -->
-				<div>
-					<div class="mb-2 flex items-center gap-2">
+				<details>
+					<summary class="mb-2 flex cursor-pointer items-center gap-2">
 						<MessagesSquareIcon class="h-4 w-4" />
 						<span class="text-sm font-medium"
 							>本地评论（{countReplies(detail.replies)}，含楼中楼）</span
 						>
-					</div>
+					</summary>
 					{#if detail.replies.length > 0}
 						<div class="space-y-4">
 							{#each detail.replies as reply (reply.rpid)}
@@ -144,7 +145,7 @@
 							暂无本地评论，等待评论同步后再查看。
 						</div>
 					{/if}
-				</div>
+				</details>
 			</div>
 		{/if}
 	</Dialog.Content>

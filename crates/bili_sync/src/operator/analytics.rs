@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use bili_sync_entity::*;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::Condition;
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -65,7 +65,7 @@ pub const TOOL_CATALOG: &[(&str, &str)] = &[
 ];
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AnalyticsQuery {
     #[serde(default)]
     pub from: Option<DateTime<Utc>>,
@@ -110,6 +110,40 @@ pub struct ToolEnvelope {
 }
 
 pub async fn execute(db: &DatabaseConnection, tool: AnalyticsTool, query: &AnalyticsQuery) -> Result<ToolEnvelope> {
+    use AnalyticsTool::*;
+    ensure!(
+        query.uppers.len() <= 50 && query.uppers.iter().all(|id| *id > 0),
+        "uppers 应为正整数 UID 列表"
+    );
+    ensure!(
+        query.keywords.len() <= 20
+            && query
+                .keywords
+                .iter()
+                .all(|s| !s.trim().is_empty() && s.chars().count() <= 100),
+        "关键词无效"
+    );
+    ensure!(
+        !matches!((query.from,query.to),(Some(a),Some(b)) if a>b),
+        "起止时间颠倒"
+    );
+    ensure!(
+        query.limit.is_none_or(|n| (1..=MAX_LIMIT).contains(&n)),
+        "limit 超出范围"
+    );
+    ensure!(!query.compare || tool == UpperStats, "此工具不支持 compare");
+    ensure!(
+        !query.anomalies_only || matches!(tool, Videos | Comments | Dynamics),
+        "此工具不支持 anomaliesOnly"
+    );
+    ensure!(
+        query.keywords.is_empty() || matches!(tool, Videos | VideoStats | Comments | Dynamics),
+        "此工具不支持关键词"
+    );
+    ensure!(
+        !matches!(tool, Sources | TaskBoard) || (query.uppers.is_empty() && query.from.is_none() && query.to.is_none()),
+        "此工具仅接受 limit，不能忽略范围"
+    );
     match tool {
         AnalyticsTool::Sources => sources(db, query).await,
         AnalyticsTool::Videos => videos(db, query).await,
@@ -273,12 +307,22 @@ async fn videos(db: &DatabaseConnection, query: &AnalyticsQuery) -> Result<ToolE
 }
 
 async fn dynamics(db: &DatabaseConnection, query: &AnalyticsQuery) -> Result<ToolEnvelope> {
-    let sources = dynamic_source::Entity::find().all(db).await?;
+    let mut source_query = dynamic_source::Entity::find();
+    if !query.uppers.is_empty() {
+        source_query = source_query.filter(dynamic_source::Column::UpperId.is_in(query.uppers.clone()));
+    }
+    let sources = source_query.all(db).await?;
     let source_map = sources
         .into_iter()
         .map(|source| (source.id, source.upper_name))
         .collect::<BTreeMap<_, _>>();
     let mut find = dynamic::Entity::find();
+    if !query.uppers.is_empty() {
+        find = find.filter(dynamic::Column::SourceId.is_in(source_map.keys().copied()));
+    }
+    if query.anomalies_only {
+        find = find.filter(dynamic::Column::Valid.eq(false));
+    }
     if let Some(from) = query.from {
         find = find.filter(dynamic::Column::PubTs.gte(from.naive_utc()));
     }
@@ -331,6 +375,19 @@ async fn dynamics(db: &DatabaseConnection, query: &AnalyticsQuery) -> Result<Too
 
 async fn comments(db: &DatabaseConnection, query: &AnalyticsQuery) -> Result<ToolEnvelope> {
     let mut find = reply::Entity::find();
+    if !query.uppers.is_empty() {
+        let source_ids = dynamic_source::Entity::find()
+            .select_only()
+            .column(dynamic_source::Column::Id)
+            .filter(dynamic_source::Column::UpperId.is_in(query.uppers.clone()))
+            .into_query();
+        let dynamics = dynamic::Entity::find()
+            .select_only()
+            .column(dynamic::Column::Id)
+            .filter(dynamic::Column::SourceId.in_subquery(source_ids))
+            .into_query();
+        find = find.filter(reply::Column::DynamicId.in_subquery(dynamics));
+    }
     if let Some(from) = query.from {
         find = find.filter(reply::Column::Ctime.gte(from.naive_utc()));
     }
@@ -677,6 +734,36 @@ fn truncate(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_filters_fail_closed_and_uppers_scope_both_tools() -> Result<()> {
+        use bili_sync_migration::{Migrator, MigratorTrait};
+        use sea_orm::{ConnectionTrait, Database};
+        assert!(serde_json::from_value::<AnalyticsQuery>(json!({"upper":[1]})).is_err());
+        assert!(serde_json::from_value::<AnalyticsQuery>(json!({"uppers":"1"})).is_err());
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        db.execute_unprepared(
+            "INSERT INTO dynamic_source (id,upper_id,upper_name,path) VALUES (10,111,'A','a'),(20,222,'B','b')",
+        )
+        .await?;
+        db.execute_unprepared(
+            "INSERT INTO dynamic (id,source_id,dyn_type,content) VALUES ('d1',10,'','allow'),('d2',20,'','deny')",
+        )
+        .await?;
+        db.execute_unprepared("INSERT INTO reply (rpid,dynamic_id,uname,avatar,content,ctime) VALUES (1,'d1','a','','allow',CURRENT_TIMESTAMP),(2,'d2','b','','deny',CURRENT_TIMESTAMP)").await?;
+        let query = AnalyticsQuery {
+            uppers: vec![111],
+            ..Default::default()
+        };
+        for tool in [AnalyticsTool::Dynamics, AnalyticsTool::Comments] {
+            let response = execute(&db, tool, &query).await?;
+            assert_eq!(response.rows.len(), 1);
+            assert_eq!(response.rows[0]["content"], "allow");
+        }
+        assert!(execute(&db, AnalyticsTool::Sources, &query).await.is_err());
+        Ok(())
+    }
 
     #[test]
     fn tool_whitelist_rejects_arbitrary_sql() {

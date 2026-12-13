@@ -186,35 +186,21 @@ impl<'a> DynamicFeed<'a> {
     /// 拉取当前全部动态的 id，不解析正文；任何一页失败都会放弃整轮结果。
     pub async fn list_all(&self) -> Result<Vec<DynamicStub>> {
         let mut offset = None;
-        let mut seen_offsets = HashSet::new();
+        let mut pages = FeedPageGuard::default();
         let mut stubs = Vec::new();
         loop {
             let current_offset = offset.take();
             sleep(DYNAMIC_FEED_INTERVAL).await;
             let res = self.get_dynamics(current_offset.clone()).await?;
-            let items = match res["data"]["items"].as_array() {
-                Some(items) if !items.is_empty() => items,
-                _ if current_offset.is_none() => break,
-                _ => Err(anyhow!("no dynamics found in offset {:?}", current_offset))?,
-            };
+            let (items, next) = pages.validate(&res["data"], current_offset.as_deref())?;
             for item in items {
                 let Some(id) = item["id_str"].as_str() else { continue };
                 stubs.push(DynamicStub { id: id.to_string() });
             }
-            if let (Some(has_more), Some(new_offset)) =
-                (res["data"]["has_more"].as_bool(), res["data"]["offset"].as_str())
-            {
-                if !has_more {
-                    break;
-                }
-                // Reject a repeated offset so an incomplete feed never causes false deletion.
-                if !seen_offsets.insert(new_offset.to_string()) {
-                    return Err(anyhow::Error::msg("dynamic feed returned a repeated offset"));
-                }
-                offset = Some(new_offset.to_string());
-            } else {
-                Err(anyhow!("no has_more or offset found"))?;
+            if next.is_none() {
+                break;
             }
+            offset = next;
         }
         Ok(stubs)
     }
@@ -222,39 +208,113 @@ impl<'a> DynamicFeed<'a> {
     pub fn into_dynamic_stream(self) -> impl Stream<Item = Result<DynamicInfo>> + 'a {
         try_stream! {
             let mut offset = None;
+            let mut pages = FeedPageGuard::default();
             loop {
                 sleep(DYNAMIC_FEED_INTERVAL).await;
+                let current_offset = offset.take();
                 let res = self
-                    .get_dynamics(offset.take())
+                    .get_dynamics(current_offset.clone())
                     .await
                     .with_context(|| "failed to get dynamics")?;
-                let items = match res["data"]["items"].as_array() {
-                    Some(items) if !items.is_empty() => items,
-                    _ => {
-                        if offset.is_none() {
-                            break;
-                        }
-                        Err(anyhow!("no dynamics found in offset {:?}", offset))?
-                    }
-                };
-                for item in items.iter() {
+                let (items, next) = pages.validate(&res["data"], current_offset.as_deref())?;
+                for item in items {
                     if let Some(info) = parse_dynamic_info(item).await? {
                         yield info;
                     }
                 }
-                if let (Some(has_more), Some(new_offset)) =
-                    (res["data"]["has_more"].as_bool(), res["data"]["offset"].as_str())
-                {
-                    if !has_more {
-                        break;
-                    }
-                    offset = Some(new_offset.to_string());
-                } else {
-                    Err(anyhow!("no has_more or offset found"))?;
+                if next.is_none() {
+                    break;
                 }
+                offset = next;
             }
         }
     }
+}
+
+#[derive(Default)]
+struct FeedPageGuard {
+    offsets: HashSet<String>,
+    ids: HashSet<String>,
+}
+
+impl FeedPageGuard {
+    fn validate<'a>(&mut self, data: &'a Value, current: Option<&str>) -> Result<(&'a [Value], Option<String>)> {
+        let items = data["items"].as_array().context("missing dynamic items")?;
+        let more = data["has_more"].as_bool().context("missing has_more")?;
+        if items.is_empty() && (more || current.is_some()) {
+            return Err(anyhow!("incomplete dynamic feed page at {:?}", current));
+        }
+        // A server can resend the very same items with a fresh cursor. Allow partial
+        // overlap (e.g. a pinned post), but require each non-empty page to advance.
+        let before = self.ids.len();
+        self.ids.extend(
+            items
+                .iter()
+                .filter_map(|v| v["id_str"].as_str())
+                .filter(|id| !id.trim().is_empty())
+                .map(str::to_owned),
+        );
+        if !items.is_empty() && self.ids.len() == before {
+            return Err(anyhow!("dynamic feed page has no new IDs"));
+        }
+        if !more {
+            return Ok((items, None));
+        }
+        let next = data["offset"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .context("missing dynamic offset")?;
+        if !self.offsets.insert(next.to_owned()) {
+            return Err(anyhow!("dynamic feed returned a repeated offset"));
+        }
+        Ok((items, Some(next.to_owned())))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn feed_page_guard_rejects_incomplete_and_repeating_pages() {
+    use serde_json::json;
+    let mut pages = FeedPageGuard::default();
+    let page = json!({"items":[{"id_str":"a"}],"has_more":true,"offset":"next"});
+    let empty = json!({"items":[],"has_more":false});
+    assert!(pages.validate(&empty, None).is_ok());
+    assert!(
+        pages
+            .validate(&json!({"items":[],"has_more":true,"offset":"next"}), None)
+            .is_err()
+    );
+    assert!(pages.validate(&page, None).is_ok());
+    assert!(pages.validate(&empty, Some("next")).is_err());
+    assert!(
+        pages
+            .validate(
+                &json!({"items":[{"id_str":"a"}],"has_more":true,"offset":"changed"}),
+                Some("next")
+            )
+            .is_err()
+    );
+    assert!(
+        pages
+            .validate(
+                &json!({"items":[{"id_str":"b"}],"has_more":true,"offset":"next"}),
+                Some("next")
+            )
+            .is_err()
+    );
+    assert!(
+        pages
+            .validate(&json!({"items":[{"id_str":"c"}],"has_more":true}), None)
+            .is_err()
+    );
+    assert!(
+        pages
+            .validate(
+                &json!({"items":[{"id_str":"a"},{"id_str":"d"}],"has_more":false}),
+                Some("next")
+            )
+            .is_ok()
+    );
 }
 
 /// 单条动态详情探测，用于确认列表缺失的动态是已删除还是分页遗漏

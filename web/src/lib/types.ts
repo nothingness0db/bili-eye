@@ -447,11 +447,15 @@ export interface DynamicListItem {
 	valid: boolean;
 	replySyncStarted: boolean;
 	replySyncedAt: string | null;
+	replyUnavailable: boolean;
+	canRescan: boolean;
 }
 
 export interface DynamicDynamicsResponse {
 	dynamics: DynamicListItem[];
 	totalCount: number;
+	sourceEnabled: boolean;
+	syncReply: boolean;
 }
 
 export interface ReplyItem {
@@ -471,7 +475,7 @@ export interface DynamicDetailResponse {
 	dynType: string;
 	content: string;
 	pics: string[];
-	stat: Record<string, unknown>;
+	stat: Record<string, unknown> | null;
 	pubTs: string;
 	location: string;
 	path: string;

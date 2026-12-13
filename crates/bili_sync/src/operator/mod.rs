@@ -143,8 +143,9 @@ async fn execute_task(
     Extension(db): Extension<DatabaseConnection>,
     Extension(bili): Extension<Arc<BiliClient>>,
     Path(id): Path<i64>,
+    Json(request): Json<engine::ExecutionRequest>,
 ) -> Result<ApiResponse<ConversationDetail>, ApiError> {
-    Ok(ApiResponse::ok(engine::execute_task(&db, &bili, id).await?))
+    Ok(ApiResponse::ok(engine::execute_task(&db, &bili, id, request).await?))
 }
 
 async fn decide_approval(

@@ -15,6 +15,8 @@
 		OperatorConversationDetail,
 		OperatorDiscoverResponse,
 		OperatorSearchVideo,
+		OperatorSearchUser,
+		OperatorMessage,
 		OperatorModelCatalog,
 		OperatorModelPreset,
 		OperatorModelSource,
@@ -63,6 +65,7 @@
 	let draft = $state('');
 	let conversationFilter = $state('');
 	let selectedIds = $state<number[]>([]);
+	let selectedSources = $state<Array<{ messageId: number; bvid: string }>>([]);
 	let folderOptions = $state<FavoriteFolder[]>([]);
 	let selectedFolderId = $state<number | null>(null);
 	let newFolderName = $state('');
@@ -93,7 +96,15 @@
 	const pendingApproval = $derived(
 		active?.approvals.find((approval) => approval.status === 'pending') ?? null
 	);
+	const approved = $derived(active?.approvals.find((a) => a.status === 'approved') ?? null);
 	const latestRun = $derived(active?.runs[0] ?? null);
+	const targetChanged = $derived(selectedFolderId !== active?.task?.folderId);
+	const canApprove = $derived(
+		Boolean(pendingApproval && !actionBusy && !sending && !targetChanged && selectedIds.length)
+	);
+	const canExecute = $derived(
+		Boolean(approved && !targetChanged && !sending && !actionBusy && selectedIds.length)
+	);
 	const visibleConversations = $derived(
 		(bootstrap?.conversations ?? []).filter((conversation) =>
 			conversation.title.toLowerCase().includes(conversationFilter.toLowerCase())
@@ -461,6 +472,7 @@
 	}
 
 	function applyDetail(detail: OperatorConversationDetail) {
+		if (active?.conversation.id !== detail.conversation.id) selectedSources = [];
 		active = detail;
 		selectedIds = detail.candidates
 			.filter((candidate) => candidate.selected)
@@ -491,7 +503,7 @@
 	}
 
 	async function sendMessage() {
-		if (!active || !draft.trim() || sending) return;
+		if (!active || !draft.trim() || sending || actionBusy) return;
 		if (!availableModels.length) {
 			toast.error('未配置可用模型');
 			openModelServices();
@@ -507,7 +519,10 @@
 		draft = '';
 		try {
 			const context = taskContext();
-			const detail = await api.sendOperatorMessage(active.conversation.id, { content, context });
+			const conversationId = active.conversation.id;
+			const detail = await api.sendOperatorMessage(conversationId, { content, context });
+			if (active?.conversation.id !== conversationId) return;
+			selectedSources = [];
 			applyDetail(detail.data);
 			await refreshBootstrap();
 			queueMicrotask(() => {
@@ -527,7 +542,9 @@
 		try {
 			const detail = await api.compactOperatorConversation(active.conversation.id);
 			applyDetail(detail.data);
-			toast.success('长对话已压缩');
+			if (detail.data.conversation.status === 'compressed')
+				toast.success('已压缩旧消息，保留最近 6 条原文');
+			else toast.info('消息不超过 6 条，无需压缩');
 		} catch (error) {
 			toast.error('压缩失败', { description: errorMessage(error) });
 		} finally {
@@ -539,11 +556,14 @@
 		if (!active?.task) return;
 		actionBusy = true;
 		try {
-			await saveCandidateSelection(false);
 			const detail = await api.runOperatorTask(active.task.id);
 			applyDetail(detail.data);
 			await refreshBootstrap();
-			toast.success('候选预览已更新');
+			if (detail.data.task?.status === 'failed')
+				toast.error('预览失败', { description: detail.data.runs[0]?.message });
+			else if (detail.data.task?.mode === 'favorite_maintenance' && !detail.data.candidates.length)
+				toast.info('没有符合条件的视频，未更改收藏');
+			else toast.success('候选预览已更新');
 		} catch (error) {
 			toast.error('运行预览失败', { description: errorMessage(error) });
 		} finally {
@@ -552,10 +572,15 @@
 	}
 
 	async function decideApproval(approved: boolean) {
-		if (!pendingApproval) return;
+		if (!pendingApproval || (approved && !canApprove)) return;
 		actionBusy = true;
 		try {
-			const detail = await api.decideOperatorApproval(pendingApproval.id, approved);
+			const detail = await api.decideOperatorApproval(
+				pendingApproval.id,
+				approved,
+				[...selectedIds],
+				selectedFolderId
+			);
 			applyDetail(detail.data);
 			await refreshBootstrap();
 			toast.success(approved ? '审批已通过' : '审批已拒绝');
@@ -567,15 +592,16 @@
 	}
 
 	async function executeTask() {
-		if (!active?.task) return;
+		if (!active?.task || !approved || !canExecute) return;
 		actionBusy = true;
 		try {
-			const detail = await api.executeOperatorTask(active.task.id);
+			const detail = await api.executeOperatorTask(active.task.id, approved.id);
 			applyDetail(detail.data);
+			const run = detail.data.runs[0];
+			if (run?.status === 'completed' && detail.data.task?.status === 'completed')
+				toast.success(run.message);
+			else toast.error('收藏变更未全部完成', { description: run?.message ?? '请刷新后核对' });
 			await refreshBootstrap();
-			toast.success(
-				detail.data.sidecar.source === 'offline_fixture' ? '演示写入已完成' : '收藏变更已执行'
-			);
 		} catch (error) {
 			toast.error('执行收藏变更失败', { description: errorMessage(error) });
 		} finally {
@@ -584,24 +610,32 @@
 	}
 
 	async function saveCandidateSelection(showToast = true) {
-		if (!active?.task) return;
-		const detail = await api.selectOperatorCandidates(active.task.id, selectedIds);
-		applyDetail(detail.data);
-		if (showToast) toast.success('已保存候选选择');
+		if (!active?.task || !pendingApproval || actionBusy || sending || targetChanged) return;
+		const taskId = active.task.id;
+		actionBusy = true;
+		try {
+			const detail = await api.selectOperatorCandidates(taskId, [...selectedIds]);
+			if (active?.task?.id !== taskId) return;
+			applyDetail(detail.data);
+			if (showToast) toast.success('已保存候选选择');
+		} catch (error) {
+			toast.error('保存候选选择失败', { description: errorMessage(error) });
+		} finally {
+			actionBusy = false;
+		}
 	}
 
 	function toggleCandidate(candidate: OperatorCandidate) {
+		if (!pendingApproval || actionBusy || !candidate.aid) return;
 		selectedIds = selectedIds.includes(candidate.id)
 			? selectedIds.filter((id) => id !== candidate.id)
 			: [...selectedIds, candidate.id];
 	}
 
 	function toggleAllCandidates() {
-		if (!active) return;
-		selectedIds =
-			selectedIds.length === active.candidates.length
-				? []
-				: active.candidates.map((candidate) => candidate.id);
+		if (!active || !pendingApproval || actionBusy) return;
+		const eligible = active.candidates.filter((c) => c.aid).map((c) => c.id);
+		selectedIds = selectedIds.length === eligible.length ? [] : eligible;
 	}
 
 	async function loadFolders() {
@@ -633,6 +667,7 @@
 		const selectedFolder = folderOptions.find((folder) => folder.id === selectedFolderId);
 		return {
 			...currentOperatorContext(),
+			selectedSources,
 			selectedFolderId,
 			selectedFolderName: selectedFolder?.name ?? active?.task?.folderName ?? null
 		};
@@ -690,17 +725,31 @@
 		return taskStatusLabel(run.status);
 	}
 
-	const videoSources = $derived.by(() => {
-		const videos = new Map<string, OperatorSearchVideo>();
-		for (const message of [...(active?.messages ?? [])].reverse()) {
-			if (message.role !== 'assistant' || !Array.isArray(message.metadata?.sources)) continue;
-			for (const item of message.metadata.sources as OperatorSearchVideo[]) {
-				if (/^BV[a-zA-Z0-9]+$/.test(item.bvid) && !videos.has(item.bvid))
-					videos.set(item.bvid, item);
-			}
-		}
-		return [...videos.values()];
-	});
+	function toggleSource(messageId: number, bvid: string) {
+		if (selectedSources.some((ref) => ref.bvid === bvid))
+			selectedSources = selectedSources.filter((ref) => ref.bvid !== bvid);
+		else if (selectedSources.length >= 20) toast.error('最多选择 20 个视频');
+		else selectedSources = [...selectedSources, { messageId, bvid }];
+	}
+	function sourcesFor(message: OperatorMessage) {
+		const metadata = message.metadata;
+		const videos = Array.isArray(metadata?.sources)
+			? (metadata.sources as OperatorSearchVideo[]).filter((v) => /^BV[a-zA-Z0-9]+$/.test(v.bvid))
+			: [];
+		const accounts = Array.isArray(metadata?.accounts)
+			? (metadata.accounts as OperatorSearchUser[]).filter(
+					(u) => Number.isSafeInteger(u.mid) && u.mid > 0
+				)
+			: [];
+		const usage = metadata?.usage as { calls: number; tokens: number } | undefined;
+		return { videos, accounts, usage };
+	}
+	const latestSourceMessage = $derived(
+		active?.messages.findLast(
+			(m) =>
+				m.role === 'assistant' && (sourcesFor(m).videos.length || sourcesFor(m).accounts.length)
+		)
+	);
 
 	function artifactTools(artifact: OperatorArtifact): Array<Record<string, unknown>> {
 		const content = artifact.content as { tools?: Array<Record<string, unknown>> } | null;
@@ -723,17 +772,37 @@
 	}
 </script>
 
-{#snippet sourceList()}
-	{#if videoSources.length}
+{#snippet sourceList(message: OperatorMessage)}
+	{@const result = sourcesFor(message)}
+	{#if result.videos.length || result.accounts.length}
 		<section class="result-section">
 			<header>
-				<span class="operator-section-label">对话中的原视频</span><small
-					>{videoSources.length} 条 · 按 BV 号去重</small
+				<span class="operator-section-label">本次来源</span><small
+					>{result.videos.length} 条视频 · {result.accounts.length} 个账号</small
 				>
 			</header>
+			{#each result.accounts as account (account.mid)}
+				<a
+					class="block text-sm underline"
+					href={`https://space.bilibili.com/${account.mid}`}
+					target="_blank"
+					rel="noopener noreferrer">{account.uname} · UID {account.mid}</a
+				>
+			{/each}
+
 			<div class="source-list">
-				{#each videoSources as video (video.bvid)}
+				{#each result.videos as video, index (video.bvid)}
 					<article class="source-video">
+						<button
+							type="button"
+							class="text-action"
+							disabled={sending || actionBusy}
+							aria-pressed={selectedSources.some((ref) => ref.bvid === video.bvid)}
+							onclick={() => toggleSource(message.id, video.bvid)}
+							>{index + 1} · {selectedSources.some((ref) => ref.bvid === video.bvid)
+								? '取消引用'
+								: '引用此视频'}</button
+						>
 						<a
 							href={`https://www.bilibili.com/video/${video.bvid}/`}
 							target="_blank"
@@ -939,6 +1008,19 @@
 								{message.role === 'user' ? '你' : 'Operator'}
 							</span>
 							<p>{message.content}</p>
+							{#if message.role === 'assistant'}
+								{@const refs = sourcesFor(message)}
+								{#if refs.videos.length || refs.accounts.length}
+									<details>
+										<summary class="cursor-pointer text-sm"
+											>查看并选择本次来源（{refs.videos.length + refs.accounts.length}）</summary
+										>{@render sourceList(message)}
+									</details>
+								{/if}
+								{#if refs.usage}<small
+										>{refs.usage.calls} 次调用 · {refs.usage.tokens} tokens · 费用未知</small
+									>{/if}
+							{/if}
 							<time>{formatTime(message.createdAt)}</time>
 						</article>
 					{:else}
@@ -974,7 +1056,10 @@
 					<div class="composer-context">
 						<label>
 							<FolderHeartIcon />
-							<select bind:value={selectedFolderId} disabled={!folderOptions.length}>
+							<select
+								bind:value={selectedFolderId}
+								disabled={!folderOptions.length || actionBusy || sending}
+							>
 								<option value={null}>选择现有收藏夹</option>
 								{#each folderOptions as folder (folder.id)}
 									<option value={folder.id}>{folder.name} · {folder.mediaCount}</option>
@@ -997,7 +1082,23 @@
 						</button>
 					</div>
 				</details>
+				{#if selectedSources.length}
+					<div class="flex flex-wrap gap-2 text-xs">
+						{#each selectedSources as ref (ref.bvid)}
+							<button
+								type="button"
+								class="operator-chip"
+								disabled={sending}
+								onclick={() => toggleSource(ref.messageId, ref.bvid)}>移除引用 {ref.bvid} ×</button
+							>
+						{/each}
+					</div>
+				{/if}
+				{#if (pendingApproval || approved) && targetChanged}<small
+						>目标已改变，请重新发送指令生成预览。</small
+					>{/if}
 				<textarea
+					maxlength="2000"
 					bind:value={draft}
 					rows="3"
 					placeholder="例如：搜一下青桥停演，找不同 UP 主发布的回应和访谈，附上原视频"
@@ -1045,11 +1146,19 @@
 						</div>
 						<div>
 							<span>动作</span>
-							<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
+							<strong
+								>{active.plan?.favoriteAction === 'remove'
+									? '移出收藏夹'
+									: active.plan?.favoriteAction === 'add'
+										? '加入收藏夹'
+										: '待确认'}</strong
+							>
 						</div>
 						<div>
 							<span>目标</span>
-							<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
+							<strong
+								>{active.task.folderName ?? '未命名'} · ID {active.task.folderId ?? '—'}</strong
+							>
 						</div>
 						<div>
 							<span>候选</span>
@@ -1074,7 +1183,7 @@
 				{/if}
 
 				<div class="result-actions">
-					{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
+					{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'approved'].includes(active.task.status)}
 						<button type="button" class="primary-action" disabled={actionBusy} onclick={runPreview}>
 							<PlayIcon />
 							运行预览
@@ -1084,11 +1193,11 @@
 						<button
 							type="button"
 							class="primary-action"
-							disabled={actionBusy}
+							disabled={!canApprove}
 							onclick={() => decideApproval(true)}
 						>
 							<CheckIcon />
-							批准候选
+							批准已选 {selectedIds.length} 条
 						</button>
 						<button
 							type="button"
@@ -1100,10 +1209,17 @@
 							拒绝
 						</button>
 					{/if}
-					{#if active.task.status === 'approved'}
-						<button type="button" class="danger-action" disabled={actionBusy} onclick={executeTask}>
+					{#if approved && ['approved', 'failed'].includes(active.task.status)}
+						<button
+							type="button"
+							class="danger-action"
+							disabled={!canExecute}
+							onclick={executeTask}
+						>
 							<ShieldCheckIcon />
-							执行 {selectedIds.length} 条
+							{active.task.status === 'failed'
+								? '核实并重试未完成项'
+								: '执行 ' + selectedIds.length + ' 条'}
 						</button>
 					{/if}
 				</div>
@@ -1111,7 +1227,7 @@
 				<div class="operator-empty">计划生成后显示规则、运行与候选</div>
 			{/if}
 
-			{@render sourceList()}
+			{#if latestSourceMessage}{@render sourceList(latestSourceMessage)}{/if}
 			{#if active?.rules.length}
 				<section class="result-section">
 					<header>
@@ -1130,12 +1246,19 @@
 				<section class="result-section">
 					<header>
 						<span class="operator-section-label">候选预览</span>
-						<button class="text-action" type="button" onclick={toggleAllCandidates}>
-							{selectedIds.length === active.candidates.length ? '清空' : '全选'}
+						<button
+							class="text-action"
+							type="button"
+							disabled={!pendingApproval || actionBusy}
+							onclick={toggleAllCandidates}
+						>
+							{selectedIds.length === active.candidates.filter((c) => c.aid).length
+								? '清空'
+								: '全选可执行项'}
 						</button>
 					</header>
 					<div class="candidate-list">
-						{#each active.candidates.slice(0, 8) as candidate (candidate.id)}
+						{#each active.candidates as candidate (candidate.id)}
 							<article
 								class="candidate-item"
 								class:is-selected={selectedIds.includes(candidate.id)}
@@ -1143,7 +1266,8 @@
 								<button
 									class="candidate-check"
 									type="button"
-									title="选择候选"
+									title={candidate.aid ? '选择候选' : '缺少 aid，不能执行'}
+									disabled={!pendingApproval || !candidate.aid || actionBusy}
 									onclick={() => toggleCandidate(candidate)}
 								>
 									{#if selectedIds.includes(candidate.id)}
@@ -1161,7 +1285,9 @@
 										<span style:width="{candidate.score * 100}%"></span>
 									</div>
 									<div class="frame-strip">
-										{#each candidate.evidence.frames?.slice(0, 3) ?? [] as frame (frame.url ?? frame.label ?? 'frame')}
+										{#each candidate.evidence.frames
+											?.filter((frame) => frame.url)
+											.slice(0, 3) ?? [] as frame}
 											{#if frame.url}
 												<figure>
 													<img
@@ -1182,7 +1308,12 @@
 							</article>
 						{/each}
 					</div>
-					<button class="text-action" type="button" onclick={() => saveCandidateSelection(true)}>
+					<button
+						class="text-action"
+						type="button"
+						disabled={!pendingApproval || actionBusy}
+						onclick={() => saveCandidateSelection(true)}
+					>
 						保存候选选择
 					</button>
 				</section>
@@ -1312,11 +1443,19 @@
 							</div>
 							<div>
 								<span>动作</span>
-								<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
+								<strong
+									>{active.plan?.favoriteAction === 'remove'
+										? '移出收藏夹'
+										: active.plan?.favoriteAction === 'add'
+											? '加入收藏夹'
+											: '待确认'}</strong
+								>
 							</div>
 							<div>
 								<span>目标</span>
-								<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
+								<strong
+									>{active.task.folderName ?? '未命名'} · ID {active.task.folderId ?? '—'}</strong
+								>
 							</div>
 							<div>
 								<span>候选</span>
@@ -1341,7 +1480,7 @@
 					{/if}
 
 					<div class="result-actions">
-						{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
+						{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'approved'].includes(active.task.status)}
 							<button
 								type="button"
 								class="primary-action"
@@ -1356,11 +1495,11 @@
 							<button
 								type="button"
 								class="primary-action"
-								disabled={actionBusy}
+								disabled={!canApprove}
 								onclick={() => decideApproval(true)}
 							>
 								<CheckIcon />
-								批准候选
+								批准已选 {selectedIds.length} 条
 							</button>
 							<button
 								type="button"
@@ -1372,15 +1511,17 @@
 								拒绝
 							</button>
 						{/if}
-						{#if active.task.status === 'approved'}
+						{#if approved && ['approved', 'failed'].includes(active.task.status)}
 							<button
 								type="button"
 								class="danger-action"
-								disabled={actionBusy}
+								disabled={!canExecute}
 								onclick={executeTask}
 							>
 								<ShieldCheckIcon />
-								执行 {selectedIds.length} 条
+								{active.task.status === 'failed'
+									? '核实并重试未完成项'
+									: '执行 ' + selectedIds.length + ' 条'}
 							</button>
 						{/if}
 					</div>
@@ -1395,7 +1536,7 @@
 						</div>
 					{/if}
 
-					{@render sourceList()}
+					{#if latestSourceMessage}{@render sourceList(latestSourceMessage)}{/if}
 					{#if active.rules.length}
 						<section class="result-section">
 							<header>
@@ -1425,7 +1566,8 @@
 										<button
 											class="candidate-check"
 											type="button"
-											title="选择候选"
+											title={candidate.aid ? '选择候选' : '缺少 aid，不能执行'}
+											disabled={!pendingApproval || !candidate.aid || actionBusy}
 											onclick={() => toggleCandidate(candidate)}
 										>
 											{#if selectedIds.includes(candidate.id)}
@@ -1440,7 +1582,9 @@
 											</a>
 											<p>{candidate.reason}</p>
 											<div class="frame-strip">
-												{#each candidate.evidence.frames?.slice(0, 3) ?? [] as frame (frame.url ?? frame.label ?? 'frame')}
+												{#each candidate.evidence.frames
+													?.filter((frame) => frame.url)
+													.slice(0, 3) ?? [] as frame}
 													{#if frame.url}
 														<figure>
 															<img
@@ -1459,6 +1603,7 @@
 							<button
 								class="text-action"
 								type="button"
+								disabled={!pendingApproval || actionBusy}
 								onclick={() => saveCandidateSelection(true)}
 							>
 								保存候选选择

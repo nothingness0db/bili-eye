@@ -29,6 +29,8 @@ mod m20261205_000001_add_submission_hidden;
 mod m20261208_000001_operator;
 mod m20261208_000002_model_services;
 mod m20261210_000001_video_source_save_options;
+mod m20261214_000001_operator_approval_scope;
+mod m20261214_000002_reply_availability;
 
 pub struct Migrator;
 
@@ -65,6 +67,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261208_000001_operator::Migration),
             Box::new(m20261208_000002_model_services::Migration),
             Box::new(m20261210_000001_video_source_save_options::Migration),
+            Box::new(m20261214_000001_operator_approval_scope::Migration),
+            Box::new(m20261214_000002_reply_availability::Migration),
         ]
     }
 }

@@ -1056,17 +1056,12 @@ async fn process_dynamic(
         raw: Value::Null,
     };
     fs::write(dir.join("content.md"), render_dynamic_md(&info, &source.upper_name)).await?;
-    // 下载正文图片（重扫评论时本体已存在，跳过重下）
-    if !dyn_model.rescan_reply {
-        let pics_dir = dir.join("pics");
-        for (i, url) in info.pics.iter().enumerate() {
-            downloader
-                .fetch(
-                    url,
-                    &pics_dir.join(format!("{:0>2}.jpg", i + 1)),
-                    &config.concurrent_limit.download,
-                )
-                .await?;
+    // 重扫标志只描述评论，不能据此推断正文图片已存在。
+    let pics_dir = dir.join("pics");
+    for (i, url) in info.pics.iter().enumerate() {
+        let path = pics_dir.join(format!("{:0>2}.jpg", i + 1));
+        if !fs::try_exists(&path).await? {
+            downloader.fetch(url, &path, &config.concurrent_limit.download).await?;
         }
     }
     // 近期动态自动同步，历史动态只处理队列中显式标记的缺口/续抓。
@@ -1100,23 +1095,15 @@ async fn process_dynamic(
         {
             Ok(result) => result,
             Err(e) => {
-                // 动态已被删除（-404）：标记无效，停止重试，不影响本体已存档的数据
-                if let Some(BiliError::ErrorResponse { code: -404, .. }) = e.downcast_ref::<BiliError>() {
+                // A reply or nested-reply failure cannot establish that the post is gone.
+                // Leave deletion to scan_deleted_dynamics_for_source (control + two detail checks).
+                if let Some(BiliError::ErrorResponse { code: -404 | 12002, .. }) = e.downcast_ref::<BiliError>() {
                     warn!(
-                        "动态 {} 已不存在（可能被 UP 删除），标记为无效，保留本地档案",
+                        "动态 {} 评论区不可用，保留原动态与历史评论，删除状态须通过动态详情复核",
                         dyn_model.id
                     );
                     let mut model: dynamic::ActiveModel = dyn_model.clone().into();
-                    model.valid = Set(false);
-                    model.rescan_reply = Set(false);
-                    model.reply_sync_state = Set(None);
-                    model.download_status = Set(STATUS_COMPLETED);
-                    model.save(connection).await?;
-                    return Ok(());
-                } else if let Some(BiliError::ErrorResponse { code: 12002, .. }) = e.downcast_ref::<BiliError>() {
-                    // 评论功能已关闭（12002）：动态仍在但没有评论，按正常完成处理，不再重试
-                    warn!("动态 {} 评论功能已关闭（12002），按无评论完成", dyn_model.id);
-                    let mut model: dynamic::ActiveModel = dyn_model.clone().into();
+                    model.reply_unavailable = Set(true);
                     model.download_status = Set(STATUS_COMPLETED);
                     model.rescan_reply = Set(false);
                     model.path = Set(dir.to_string_lossy().to_string());
@@ -1151,6 +1138,7 @@ async fn process_dynamic(
     model.path = Set(dir.to_string_lossy().to_string());
     model.rescan_reply = Set(replies_incomplete);
     if synced_replies {
+        model.reply_unavailable = Set(model.comment_type.as_ref() <= &0 || model.comment_oid.as_ref().is_empty());
         model.reply_sync_state = Set(None);
         model.reply_synced_at = Set(Some(reused_at.unwrap_or_else(|| chrono::Utc::now().naive_utc())));
     }
@@ -1184,6 +1172,7 @@ async fn reuse_shared_replies(
         .filter(dynamic::Column::Valid.eq(true))
         .filter(dynamic::Column::CommentType.eq(model.comment_type))
         .filter(dynamic::Column::CommentOid.eq(&model.comment_oid))
+        .filter(dynamic::Column::ReplyUnavailable.eq(false))
         .filter(dynamic::Column::ReplySyncState.is_null())
         .filter(dynamic::Column::ReplySyncedAt.gte((now - interval).naive_utc()))
         .filter(dynamic::Column::ReplySyncedAt.gt(model.reply_synced_at.unwrap_or_default()))
@@ -1636,6 +1625,35 @@ mod tests {
         let plan = plan_deletion_scan(&rows, &current);
         assert_eq!(plan.restore, vec!["present-invalid"]);
         assert_eq!(plan.verify, vec!["missing-valid"]);
+    }
+
+    #[tokio::test]
+    async fn reply_not_found_keeps_dynamic_and_archived_comments() -> Result<()> {
+        let db = test_database().await?;
+        let model = insert_dynamic(&db, "reply-not-found").await?;
+        save_replies(&model.id, &[comment(120)], &db).await?;
+        let (endpoint, _, server) = mock_api(vec![json!({"code":-404,"message":"not found"})]).await?;
+        let client = BiliClient::new();
+        let cred = Credential::default();
+        let api = Reply::for_test(&client, &cred, endpoint);
+        let directory = TestDirectory::new();
+        let mut src = source();
+        src.path = directory.0.to_string_lossy().into();
+        process_dynamic(
+            &src,
+            model,
+            &Downloader::new(client.client.clone()),
+            &api,
+            &db,
+            &Config::default(),
+        )
+        .await?;
+        let after = dynamic::Entity::find_by_id("reply-not-found").one(&db).await?.unwrap();
+        assert!(after.valid && after.reply_unavailable && !after.rescan_reply);
+        assert!(!after.path.is_empty());
+        assert_eq!(load_local_replies(&after.id, &db).await?.len(), 1);
+        server.abort();
+        Ok(())
     }
 
     #[tokio::test]
@@ -2260,8 +2278,8 @@ mod tests {
         let db = test_database().await?;
         let reply_scope_steps = reply_scope_migration_steps();
         Migrator::down(&db, Some(reply_scope_steps)).await?;
-        insert_dynamic(&db, "migration-first").await?;
-        insert_dynamic(&db, "migration-second").await?;
+        // This is a legacy schema without reply_unavailable; use legacy columns only.
+        db.execute_unprepared("INSERT INTO dynamic (id,source_id,dyn_type,content,comment_type,comment_oid) VALUES ('migration-first',1,'','','1','123'), ('migration-second',1,'','','1','123')").await?;
         db.execute_unprepared("INSERT INTO reply (rpid,dynamic_id,uname,avatar,content,ctime,valid) VALUES (42,'migration-first','name','','history','2026-01-01 00:00:00',0)").await?;
         Migrator::up(&db, Some(reply_scope_steps)).await?;
         assert_eq!(reply::Entity::find().count(&db).await?, 2);

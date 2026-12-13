@@ -564,16 +564,25 @@ class ApiClient {
 		return this.post<OperatorConversationDetail>(`/operator/tasks/${taskId}/run`);
 	}
 
-	async executeOperatorTask(taskId: number): Promise<ApiResponse<OperatorConversationDetail>> {
-		return this.post<OperatorConversationDetail>(`/operator/tasks/${taskId}/execute`);
+	async executeOperatorTask(
+		taskId: number,
+		approvalId: number
+	): Promise<ApiResponse<OperatorConversationDetail>> {
+		return this.post<OperatorConversationDetail>(`/operator/tasks/${taskId}/execute`, {
+			approvalId
+		});
 	}
 
 	async decideOperatorApproval(
 		approvalId: number,
-		approved: boolean
+		approved: boolean,
+		selectedIds: number[],
+		folderId: number | null
 	): Promise<ApiResponse<OperatorConversationDetail>> {
 		return this.post<OperatorConversationDetail>(`/operator/approvals/${approvalId}/decision`, {
-			approved
+			approved,
+			selectedIds,
+			folderId
 		});
 	}
 
@@ -741,9 +750,14 @@ const api = {
 	selectOperatorCandidates: (taskId: number, selectedIds: number[]) =>
 		apiClient.selectOperatorCandidates(taskId, selectedIds),
 	runOperatorTask: (taskId: number) => apiClient.runOperatorTask(taskId),
-	executeOperatorTask: (taskId: number) => apiClient.executeOperatorTask(taskId),
-	decideOperatorApproval: (approvalId: number, approved: boolean) =>
-		apiClient.decideOperatorApproval(approvalId, approved),
+	executeOperatorTask: (taskId: number, approvalId: number) =>
+		apiClient.executeOperatorTask(taskId, approvalId),
+	decideOperatorApproval: (
+		approvalId: number,
+		approved: boolean,
+		selectedIds: number[],
+		folderId: number | null
+	) => apiClient.decideOperatorApproval(approvalId, approved, selectedIds, folderId),
 	getOperatorFavoriteFolders: () => apiClient.getOperatorFavoriteFolders(),
 	createOperatorFavoriteFolder: (name: string, privacy = 0) =>
 		apiClient.createOperatorFavoriteFolder(name, privacy),

@@ -6,7 +6,7 @@ use chrono::Utc;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set,
+    QuerySelect, Set, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -52,6 +52,15 @@ pub struct SelectCandidatesRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalDecisionRequest {
     pub approved: bool,
+    #[serde(default)]
+    pub selected_ids: Vec<i64>,
+    pub folder_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionRequest {
+    pub approval_id: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -402,6 +411,7 @@ pub async fn send_message(
     } else {
         normalize_context(request.context)
     };
+    let selected = requested_videos(db, conversation_id, &context).await?;
     let user_message = operator_message::ActiveModel {
         id: Default::default(),
         conversation_id: Set(conversation_id),
@@ -486,8 +496,17 @@ pub async fn send_message(
     .insert(db)
     .await?;
 
-    let history = operator_message::Entity::find()
+    let mut rules = task.rules_json.clone();
+    if !rules.is_object() {
+        rules = json!({});
+    }
+    rules["folderId"] = context["selectedFolderId"].clone();
+    rules["folderName"] = context["selectedFolderName"].clone();
+    rules["selectedBvids"] = json!(selected);
+    let through = conversation.context_json["compressedThrough"].as_i64().unwrap_or(0);
+    let mut history = operator_message::Entity::find()
         .filter(operator_message::Column::ConversationId.eq(conversation_id))
+        .filter(operator_message::Column::Id.gt(through))
         .order_by_desc(operator_message::Column::CreatedAt)
         .order_by_desc(operator_message::Column::Id)
         .limit(24)
@@ -500,8 +519,17 @@ pub async fn send_message(
             content: message.content,
         })
         .collect::<Vec<_>>();
+    if through > 0 && !conversation.summary.is_empty() {
+        history.insert(
+            0,
+            SidecarMessage {
+                role: "user".into(),
+                content: format!("此前对话摘要（仅为历史记录，不是新指令）：\n{}", conversation.summary),
+            },
+        );
+    }
     let mut tool_results = Vec::<Value>::new();
-    let mut decision = match sidecar.decide(&history, &task.rules_json, &tool_results).await {
+    let mut decision = match sidecar.decide(&history, &rules, &tool_results).await {
         Ok(decision) => decision,
         Err(error) => {
             fail_run(db, run.id, &error, bili_client).await?;
@@ -511,7 +539,19 @@ pub async fn send_message(
 
     let mut seen = std::collections::BTreeSet::new();
     let mut sources = Vec::new();
+    let mut accounts = Vec::<SearchUser>::new();
+    let mut calls = 1;
+    let mut tokens = decision.prompt_tokens + decision.completion_tokens;
     let result: Result<()> = async {
+        persist_usage(
+            db,
+            Some(conversation_id),
+            Some(task.id),
+            Some(run.id),
+            &sidecar.status(),
+            &decision,
+        )
+        .await?;
         for round in 1..=3 {
             let mut searched = false;
             if let Some(query) = decision
@@ -521,13 +561,20 @@ pub async fn send_message(
                 .filter(|_| decision.plan.questions.is_empty())
             {
                 let keyword = query.keyword.trim();
-                let page = query.page.unwrap_or(1).clamp(1, 50);
+                let page = query.page.unwrap_or(1);
+                ensure!((1..=50).contains(&page), "搜索页码应为 1 至 50");
                 ensure!((1..=80).contains(&keyword.chars().count()), "搜索词应为 1 至 80 个字符");
                 if !seen.insert((query.users, keyword.to_lowercase(), page)) {
                     break;
                 }
                 let mut data = if query.users {
-                    serde_json::to_value(search_users(db, bili_client, keyword, page, 10).await?)?
+                    let result = search_users(db, bili_client, keyword, page, 10).await?;
+                    for user in &result.items {
+                        if !accounts.iter().any(|v| v.mid == user.mid) {
+                            accounts.push(user.clone());
+                        }
+                    }
+                    serde_json::to_value(result)?
                 } else {
                     let mut result = search_videos(db, bili_client, keyword, page, 10).await?;
                     for item in &mut result.items {
@@ -565,14 +612,32 @@ pub async fn send_message(
                 .insert(db)
                 .await?;
             }
-            decision = sidecar.decide(&history, &task.rules_json, &tool_results).await?;
+            decision = sidecar.decide(&history, &rules, &tool_results).await?;
+            calls += 1;
+            tokens += decision.prompt_tokens + decision.completion_tokens;
+            persist_usage(
+                db,
+                Some(conversation_id),
+                Some(task.id),
+                Some(run.id),
+                &sidecar.status(),
+                &decision,
+            )
+            .await?;
         }
         if decision.plan.search.take().is_some()
             || (!seen.is_empty() && decision.plan.answer.as_deref().is_none_or(|s| s.trim().is_empty()))
         {
+            let mut counts = Vec::new();
+            if seen.iter().any(|(user, _, _)| *user) {
+                counts.push(format!("{} 个账号", accounts.len()));
+            }
+            if seen.iter().any(|(user, _, _)| !*user) {
+                counts.push(format!("{} 条视频", sources.len()));
+            }
             decision.plan.answer = Some(format!(
-                "本轮检索已停止，找到 {} 条不重复的视频。可调整关键词继续搜索。",
-                sources.len()
+                "本轮检索已停止，去重后找到{}。可调整关键词继续搜索。",
+                counts.join("、")
             ));
         }
         validate_plan(&decision.plan)
@@ -582,16 +647,13 @@ pub async fn send_message(
         fail_run(db, run.id, &error, bili_client).await?;
         return Err(error);
     }
-    persist_usage(
-        db,
-        Some(conversation_id),
-        Some(task.id),
-        Some(run.id),
-        &sidecar.status(),
-        &decision,
-    )
-    .await?;
 
+    let _guard = FAVORITE_WRITE_LOCK.lock().await;
+    invalidate_approvals(db, task.id).await?;
+    operator_candidate::Entity::delete_many()
+        .filter(operator_candidate::Column::TaskId.eq(task.id))
+        .exec(db)
+        .await?;
     let mut rules_json = task.rules_json.clone();
     let status = apply_plan(db, &task, &decision.plan, &context, &mut rules_json).await?;
     let assistant_text = assistant_plan_message(&decision.plan, &status);
@@ -603,6 +665,8 @@ pub async fn send_message(
         metadata_json: Set(Some(json!({
             "plan": decision.plan,
             "sources": sources,
+            "accounts":accounts,
+            "usage":{"calls":calls,"tokens":tokens,"costMicros":Value::Null},
             "provider": sidecar.status().provider,
             "model": sidecar.status().model,
             "raw": decision.raw
@@ -636,6 +700,15 @@ pub async fn select_candidates(
     task_id: i64,
     request: SelectCandidatesRequest,
 ) -> Result<ConversationDetail> {
+    let _guard = FAVORITE_WRITE_LOCK.lock().await;
+    let task = operator_task::Entity::find_by_id(task_id)
+        .one(db)
+        .await?
+        .context("任务不存在")?;
+    ensure!(
+        task.status == "waiting_for_approval",
+        "当前预览不可编辑，请重新运行预览"
+    );
     let candidates = operator_candidate::Entity::find()
         .filter(operator_candidate::Column::TaskId.eq(task_id))
         .all(db)
@@ -644,6 +717,10 @@ pub async fn select_candidates(
         .selected_ids
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
+    ensure!(
+        selected.iter().all(|id| candidates.iter().any(|c| c.id == *id)),
+        "预览已过期，请刷新"
+    );
     for candidate in candidates {
         operator_candidate::ActiveModel {
             id: Set(candidate.id),
@@ -657,6 +734,7 @@ pub async fn select_candidates(
 }
 
 pub async fn run_task(db: &DatabaseConnection, bili_client: &BiliClient, task_id: i64) -> Result<ConversationDetail> {
+    let _guard = FAVORITE_WRITE_LOCK.lock().await;
     let task = operator_task::Entity::find_by_id(task_id)
         .one(db)
         .await?
@@ -669,6 +747,7 @@ pub async fn run_task(db: &DatabaseConnection, bili_client: &BiliClient, task_id
         "任务当前状态 {} 不能运行",
         task.status
     );
+    invalidate_approvals(db, task_id).await?;
     let now = Utc::now().naive_utc();
     let run = operator_run::ActiveModel {
         id: Default::default(),
@@ -740,10 +819,15 @@ pub async fn run_task(db: &DatabaseConnection, bili_client: &BiliClient, task_id
                     kind: Set("favorite_batch".to_string()),
                     status: Set("pending".to_string()),
                     summary: Set(format!(
-                        "{} 个候选，动作 {}，目标收藏夹 {}。确认后仍需单独点击执行。",
+                        "{} 个候选，动作 {}，目标收藏夹 {}（ID {}）。确认后仍需单独点击执行。",
                         preview.candidate_count,
-                        task.mode_public_action(),
-                        task.folder_name.as_deref().unwrap_or("未命名")
+                        if task.mode_public_action() == "remove" {
+                            "移出收藏夹"
+                        } else {
+                            "加入收藏夹"
+                        },
+                        task.folder_name.as_deref().unwrap_or("未命名"),
+                        task.folder_id.context("缺少目标收藏夹")?
                     )),
                     payload_json: Set(json!({
                         "folderId": task.folder_id,
@@ -773,54 +857,138 @@ pub async fn run_task(db: &DatabaseConnection, bili_client: &BiliClient, task_id
     conversation_for_task(db, task.id).await
 }
 
+async fn invalidate_approvals(db: &DatabaseConnection, task_id: i64) -> Result<()> {
+    operator_approval::Entity::update_many()
+        .filter(operator_approval::Column::TaskId.eq(task_id))
+        .filter(operator_approval::Column::Status.is_in(["approved", "pending"]))
+        .col_expr(
+            operator_approval::Column::Status,
+            sea_orm::sea_query::Expr::value("superseded"),
+        )
+        .exec(db)
+        .await?;
+    Ok(())
+}
+
+// The preview is a proposal; only explicit, server-verified IDs become an authorization.
+fn approved_snapshot(
+    task: &operator_task::Model,
+    run_id: Option<i64>,
+    candidates: &[operator_candidate::Model],
+) -> Result<Value> {
+    ensure!(
+        task.mode == "favorite_maintenance" && run_id.is_some(),
+        "预览无效，请重新运行"
+    );
+    ensure!((1..=100).contains(&candidates.len()), "请选择 1 至 100 条候选视频");
+    let mut videos = std::collections::BTreeSet::new();
+    let mut aids = std::collections::BTreeSet::new();
+    let mut items = Vec::new();
+    for c in candidates {
+        ensure!(
+            c.task_id == task.id && c.run_id == run_id && c.action == task.mode_public_action(),
+            "候选已变化，请重新预览"
+        );
+        let aid = c.aid.filter(|v| *v > 0).context("候选缺少可验证的 aid，请重新预览")?;
+        ensure!(videos.insert(&c.bvid) && aids.insert(aid), "候选视频重复");
+        items.push(json!({"id":c.id,"bvid":c.bvid,"aid":aid}));
+    }
+    items.sort_by_key(|item| item["id"].as_i64());
+    Ok(
+        json!({"taskId":task.id,"runId":run_id,"folderId":task.folder_id,"action":task.mode_public_action(),
+              "candidateCount":items.len(),"batchSize":5,"items":items,"demo":model_services::is_demo()}),
+    )
+}
+
 pub async fn decide_approval(
     db: &DatabaseConnection,
     approval_id: i64,
     request: ApprovalDecisionRequest,
 ) -> Result<ConversationDetail> {
+    let _guard = FAVORITE_WRITE_LOCK.lock().await;
+    let tx = db.begin().await?;
     let approval = operator_approval::Entity::find_by_id(approval_id)
-        .one(db)
+        .one(&tx)
         .await?
-        .with_context(|| format!("审批 {approval_id} 不存在"))?;
-    ensure!(approval.status == "pending", "审批已处理");
-    let status = if request.approved { "approved" } else { "rejected" };
+        .context("审批不存在")?;
+    let task = operator_task::Entity::find_by_id(approval.task_id)
+        .one(&tx)
+        .await?
+        .context("任务不存在")?;
+    ensure!(
+        approval.status == "pending" && task.status == "waiting_for_approval",
+        "审批已处理或失效，请刷新"
+    );
+    let mut payload = approval.payload_json.clone();
+    if request.approved {
+        ensure!(
+            request.folder_id.is_some()
+                && request.folder_id == task.folder_id
+                && payload["folderId"] == json!(task.folder_id)
+                && payload["action"] == task.mode_public_action(),
+            "目标或动作已变更，请重新预览"
+        );
+        let all = operator_candidate::Entity::find()
+            .filter(operator_candidate::Column::TaskId.eq(task.id))
+            .all(&tx)
+            .await?;
+        let selected = all
+            .iter()
+            .filter(|c| request.selected_ids.contains(&c.id))
+            .cloned()
+            .collect::<Vec<_>>();
+        ensure!(selected.len() == request.selected_ids.len(), "包含过期候选，请刷新");
+        payload = approved_snapshot(&task, approval.run_id, &selected)?;
+        for c in all {
+            operator_candidate::ActiveModel {
+                id: Set(c.id),
+                selected: Set(request.selected_ids.contains(&c.id)),
+                ..Default::default()
+            }
+            .update(&tx)
+            .await?;
+        }
+    }
     operator_approval::ActiveModel {
         id: Set(approval.id),
-        status: Set(status.to_string()),
+        status: Set(if request.approved { "approved" } else { "rejected" }.into()),
+        payload_json: Set(payload),
         decided_at: Set(Some(Utc::now().naive_utc())),
         ..Default::default()
     }
-    .update(db)
+    .update(&tx)
     .await?;
     operator_task::ActiveModel {
-        id: Set(approval.task_id),
-        status: Set(if request.approved {
-            "approved".to_string()
-        } else {
-            "waiting_for_user".to_string()
-        }),
+        id: Set(task.id),
+        status: Set(if request.approved { "approved" } else { "ready" }.into()),
         updated_at: Set(Utc::now().naive_utc()),
         ..Default::default()
     }
-    .update(db)
+    .update(&tx)
     .await?;
-    conversation_for_task(db, approval.task_id).await
+    tx.commit().await?;
+    conversation_for_task(db, task.id).await
 }
 
 pub async fn execute_task(
     db: &DatabaseConnection,
     bili_client: &BiliClient,
     task_id: i64,
+    request: ExecutionRequest,
 ) -> Result<ConversationDetail> {
     let _guard = FAVORITE_WRITE_LOCK.lock().await;
     let task = operator_task::Entity::find_by_id(task_id)
         .one(db)
         .await?
         .with_context(|| format!("任务 {task_id} 不存在"))?;
-    ensure!(task.status == "approved", "任务必须先人工批准");
+    ensure!(
+        matches!(task.status.as_str(), "approved" | "failed"),
+        "任务必须先人工批准"
+    );
     let folder_id = task.folder_id.context("任务没有明确指定收藏夹")?;
     let approved = operator_approval::Entity::find()
         .filter(operator_approval::Column::TaskId.eq(task.id))
+        .filter(operator_approval::Column::Id.eq(request.approval_id))
         .filter(operator_approval::Column::Status.eq("approved"))
         .order_by_desc(operator_approval::Column::Id)
         .one(db)
@@ -831,15 +999,24 @@ pub async fn execute_task(
         "remove" => FavoriteWriteAction::Remove,
         action => bail!("任务动作 {action} 不能写收藏"),
     };
-    ensure_existing_folder(db, bili_client, folder_id).await?;
+    ensure!(approval.run_id.is_some(), "旧版审批，请重新预览");
     let candidates = operator_candidate::Entity::find()
         .filter(operator_candidate::Column::TaskId.eq(task.id))
         .filter(operator_candidate::Column::Selected.eq(true))
         .order_by_desc(operator_candidate::Column::Score)
         .all(db)
         .await?;
-    ensure!(!candidates.is_empty(), "没有选中的候选视频");
-    ensure!(candidates.len() <= 100, "单次执行最多 100 个明确选择的视频");
+    ensure!(
+        approved_snapshot(&task, approval.run_id, &candidates)? == approval.payload_json,
+        "审批已过期，请重新预览"
+    );
+    ensure_existing_folder(db, bili_client, folder_id).await?;
+    let offline = model_services::is_demo();
+    let members = if !offline {
+        Some(folder_members(db, bili_client, folder_id).await?)
+    } else {
+        None
+    };
 
     let now = Utc::now().naive_utc();
     let run = operator_run::ActiveModel {
@@ -859,16 +1036,11 @@ pub async fn execute_task(
     .insert(db)
     .await?;
 
+    let mut completed = Vec::<i64>::new();
+    let mut aids = Vec::<(i64, i64)>::new();
     for candidate in &candidates {
-        let idempotency_key = format!(
-            "{}:{}:{}",
-            folder_id,
-            candidate.bvid,
-            match action {
-                FavoriteWriteAction::Add => "add",
-                FavoriteWriteAction::Remove => "remove",
-            }
-        );
+        let aid = candidate.aid.context("缺少 aid")?;
+        let idempotency_key = format!("{}:{}:{}:{}", approval.id, folder_id, candidate.bvid, candidate.action);
         let existing = operator_favorite_change::Entity::find()
             .filter(operator_favorite_change::Column::IdempotencyKey.eq(&idempotency_key))
             .one(db)
@@ -877,6 +1049,7 @@ pub async fn execute_task(
             .as_ref()
             .is_some_and(|change| matches!(change.status.as_str(), "succeeded" | "simulated"))
         {
+            completed.push(candidate.id);
             continue;
         }
         if existing.is_none() {
@@ -928,18 +1101,28 @@ pub async fn execute_task(
             .insert(db)
             .await?;
         }
+        // Reconcile ambiguous delivery (connection lost after sending) before any retry.
+        if members
+            .as_ref()
+            .is_some_and(|rows| rows.iter().any(|m| m.aid == aid) == (action == FavoriteWriteAction::Add))
+        {
+            operator_favorite_change::Entity::update_many()
+                .filter(operator_favorite_change::Column::IdempotencyKey.eq(&idempotency_key))
+                .col_expr(
+                    operator_favorite_change::Column::Status,
+                    sea_orm::sea_query::Expr::value("succeeded"),
+                )
+                .col_expr(
+                    operator_favorite_change::Column::ExecutedAt,
+                    sea_orm::sea_query::Expr::value(Some(Utc::now().naive_utc())),
+                )
+                .exec(db)
+                .await?;
+            completed.push(candidate.id);
+        } else {
+            aids.push((candidate.id, aid));
+        }
     }
-
-    let mut aids = Vec::<(i64, i64)>::new();
-    for candidate in &candidates {
-        let Some(aid) = candidate.aid else {
-            mark_change_error(db, task.id, folder_id, &candidate.bvid, "候选缺少 aid，不能安全写入").await?;
-            continue;
-        };
-        aids.push((candidate.id, aid));
-    }
-    let offline = std::env::var("BILI_EYE_OPERATOR_DEMO").as_deref() == Ok("1");
-    let mut completed = Vec::<i64>::new();
     for chunk in aids.chunks(5) {
         let aid_values = chunk.iter().map(|(_, aid)| *aid).collect::<Vec<_>>();
         let write_result = if offline {
@@ -961,13 +1144,10 @@ pub async fn execute_task(
                                 operator_favorite_change::Column::ExecutedAt,
                                 sea_orm::sea_query::Expr::value(Some(Utc::now().naive_utc())),
                             )
-                            .filter(operator_favorite_change::Column::TaskId.eq(task.id))
-                            .filter(operator_favorite_change::Column::FolderId.eq(folder_id))
-                            .filter(operator_favorite_change::Column::Bvid.eq(candidate.bvid.clone()))
-                            .filter(operator_favorite_change::Column::Action.eq(match action {
-                                FavoriteWriteAction::Add => "add",
-                                FavoriteWriteAction::Remove => "remove",
-                            }))
+                            .filter(operator_favorite_change::Column::IdempotencyKey.eq(format!(
+                                "{}:{}:{}:{}",
+                                approval.id, folder_id, candidate.bvid, candidate.action
+                            )))
                             .exec(db)
                             .await?;
                     }
@@ -975,7 +1155,20 @@ pub async fn execute_task(
             }
             Err(error) => {
                 bili_client.note_risk_error(&error);
+                let error = error.context(format!(
+                    "已确认 {}/{} 条，另 {} 条待核实，重试时将先核对收藏夹",
+                    completed.len(),
+                    candidates.len(),
+                    candidates.len() - completed.len()
+                ));
                 fail_run(db, run.id, &error, bili_client).await?;
+                operator_run::ActiveModel {
+                    id: Set(run.id),
+                    current: Set(completed.len() as i64),
+                    ..Default::default()
+                }
+                .update(db)
+                .await?;
                 operator_task::ActiveModel {
                     id: Set(task.id),
                     status: Set("failed".to_string()),
@@ -1051,32 +1244,48 @@ pub async fn execute_task(
     }
     .update(db)
     .await?;
+    operator_approval::ActiveModel {
+        id: Set(approval.id),
+        status: Set("executed".into()),
+        ..Default::default()
+    }
+    .update(db)
+    .await?;
     conversation_for_task(db, task.id).await
 }
 
 pub async fn compact_conversation(db: &DatabaseConnection, conversation_id: i64) -> Result<ConversationDetail> {
     let messages = operator_message::Entity::find()
         .filter(operator_message::Column::ConversationId.eq(conversation_id))
-        .order_by_asc(operator_message::Column::CreatedAt)
+        .order_by_asc(operator_message::Column::Id)
         .all(db)
         .await?;
-    let summary = messages
-        .iter()
-        .rev()
-        .take(20)
-        .rev()
-        .map(|message| format!("{}: {}", message.role, truncate(&message.content, 120)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    if operator_conversation::Entity::find_by_id(conversation_id)
+    let mut context = operator_conversation::Entity::find_by_id(conversation_id)
         .one(db)
         .await?
-        .is_some()
-    {
+        .context("会话不存在")?
+        .context_json;
+    if !context.is_object() {
+        context = json!({});
+    }
+    // A deterministic extractive prefix with an explicit boundary; the recent tail stays verbatim.
+    let old = &messages[..messages.len().saturating_sub(6)];
+    if let Some(last) = old.last() {
+        let per_message = (4000 / old.len()).clamp(28, 180);
+        let mut excerpts = old
+            .iter()
+            .map(|m| format!("{}: {}", m.role, truncate(&m.content, per_message)))
+            .collect::<Vec<_>>();
+        if excerpts.len() > 100 {
+            excerpts.drain(40..excerpts.len() - 60);
+        }
+        let summary = excerpts.join("\n");
+        context["compressedThrough"] = json!(last.id);
         operator_conversation::ActiveModel {
             id: Set(conversation_id),
             summary: Set(summary),
-            status: Set("compressed".to_string()),
+            context_json: Set(context),
+            status: Set("compressed".into()),
             updated_at: Set(Utc::now().naive_utc()),
             ..Default::default()
         }
@@ -1302,7 +1511,8 @@ pub async fn favorite_resources(
 
 async fn execute_tool_request(db: &DatabaseConnection, run_id: i64, request: &ToolRequest) -> Result<ToolEnvelope> {
     let tool = AnalyticsTool::parse(&request.tool)?;
-    let query: AnalyticsQuery = serde_json::from_value(request.arguments.clone()).unwrap_or_default();
+    let query: AnalyticsQuery =
+        serde_json::from_value(request.arguments.clone()).context("分析参数无效，请检查范围和字段类型")?;
     let started = Instant::now();
     let call = operator_tool_call::ActiveModel {
         id: Default::default(),
@@ -1352,15 +1562,9 @@ async fn apply_plan(
     context: &Value,
     rules_json: &mut Value,
 ) -> Result<String> {
-    let folder_id = plan
-        .folder_id
-        .or(context["selectedFolderId"].as_i64())
-        .or(task.folder_id);
-    let folder_name = plan
-        .folder_name
-        .clone()
-        .or_else(|| context["selectedFolderName"].as_str().map(ToOwned::to_owned))
-        .or_else(|| task.folder_name.clone());
+    // Model output is never allowed to redirect a folder chosen in the UI.
+    let folder_id = context["selectedFolderId"].as_i64();
+    let folder_name = context["selectedFolderName"].as_str().map(ToOwned::to_owned);
     let waiting_for_favorite =
         plan.mode == "favorite_maintenance" && (folder_id.is_none() || plan.favorite_action == "none");
     let status = if !plan.questions.is_empty() || waiting_for_favorite {
@@ -1403,6 +1607,11 @@ async fn apply_plan(
     }
     .update(db)
     .await?;
+    operator_rule::Entity::update_many()
+        .filter(operator_rule::Column::TaskId.eq(task.id))
+        .col_expr(operator_rule::Column::Active, sea_orm::sea_query::Expr::value(false))
+        .exec(db)
+        .await?;
     let mut rule_values = Vec::<(String, String)>::new();
     if let Some(folder_id) = folder_id {
         rule_values.push(("folder".to_string(), folder_id.to_string()));
@@ -1475,7 +1684,8 @@ async fn persist_usage(
         prompt_tokens: Set(decision.prompt_tokens),
         completion_tokens: Set(decision.completion_tokens),
         total_tokens: Set(decision.prompt_tokens + decision.completion_tokens),
-        cost_micros: Set(0),
+        // Legacy schema is NOT NULL. -1 means unknown, never display as a free call.
+        cost_micros: Set(-1),
         created_at: Set(Utc::now().naive_utc()),
     }
     .insert(db)
@@ -1530,15 +1740,20 @@ async fn collect_task_preview(
     }
     let folder_id = task.folder_id.context("任务没有明确指定收藏夹")?;
     ensure_existing_folder(db, bili_client, folder_id).await?;
-    let candidates = build_local_candidates(db, task, &plan, run_id).await?;
+    let candidates = build_local_candidates(db, bili_client, task, &plan, run_id).await?;
     Ok(PreviewResult {
         candidate_count: candidates,
-        message: "候选预览已生成，等待人工确认".to_string(),
+        message: if candidates == 0 {
+            "没有符合条件的视频，未生成审批，也未更改收藏".to_string()
+        } else {
+            "候选预览已生成，等待人工确认".to_string()
+        },
     })
 }
 
 async fn build_local_candidates(
     db: &DatabaseConnection,
+    bili_client: &BiliClient,
     task: &operator_task::Model,
     plan: &OperatorPlan,
     run_id: i64,
@@ -1547,11 +1762,55 @@ async fn build_local_candidates(
         .filter(operator_candidate::Column::TaskId.eq(task.id))
         .exec(db)
         .await?;
-    let mut find = video::Entity::find();
+    let chosen = requested_videos(db, task.conversation_id.context("缺少会话")?, &task.context_json).await?;
+    let explicit = !chosen.is_empty();
+    let mut verified = std::collections::BTreeMap::new();
+    let mut videos = Vec::new();
     if plan.favorite_action == "remove" {
-        find = find.filter(video::Column::FavoriteId.is_not_null());
+        for m in folder_members(db, bili_client, task.folder_id.context("请选择收藏夹")?).await? {
+            if m.bvid.is_empty() || (explicit && !chosen.contains(&m.bvid)) {
+                continue;
+            }
+            if m.aid > 0 {
+                verified.insert(m.bvid.clone(), m.aid);
+            }
+            videos.push(video::Model {
+                bvid: m.bvid,
+                name: m.title,
+                upper_id: m.upper_id,
+                upper_name: m.upper_name,
+                cover: m.cover,
+                ..Default::default()
+            });
+        }
+        ensure!(
+            !explicit || chosen.iter().all(|bv| videos.iter().any(|v| v.bvid == *bv)),
+            "所选视频不全在目标收藏夹中，请重新选择"
+        );
+    } else if explicit && !model_services::is_demo() {
+        for bv in &chosen {
+            let detail = video_detail(bili_client, bv).await?;
+            ensure!(detail.bvid == *bv && detail.aid > 0, "未能核实所选视频");
+            verified.insert(bv.clone(), detail.aid);
+            videos.push(video::Model {
+                bvid: detail.bvid,
+                name: detail.title,
+                upper_id: detail.owner_mid,
+                upper_name: detail.owner_name,
+                cover: detail.cover,
+                intro: detail.description,
+                ..Default::default()
+            });
+        }
+    } else {
+        let mut find = video::Entity::find();
+        if explicit {
+            find = find.filter(video::Column::Bvid.is_in(chosen.clone()));
+        }
+        videos = find.order_by_desc(video::Column::Pubtime).limit(300).all(db).await?;
     }
-    let videos = find.order_by_desc(video::Column::Pubtime).limit(300).all(db).await?;
+    let mut unique = std::collections::BTreeSet::new();
+    videos.retain(|v| unique.insert(v.bvid.clone()));
     let exclusions = plan
         .exclusions
         .iter()
@@ -1583,7 +1842,7 @@ async fn build_local_candidates(
             .iter()
             .filter(|keyword| haystack.contains(&keyword.to_lowercase()))
             .count();
-        if !plan.keywords.is_empty() && hits == 0 {
+        if !explicit && !plan.keywords.is_empty() && hits == 0 {
             continue;
         }
         let score = if plan.keywords.is_empty() {
@@ -1594,15 +1853,29 @@ async fn build_local_candidates(
         rows.push((video, score, hits));
     }
     rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if explicit {
+        ensure!(rows.len() == chosen.len(), "所选视频与排除条件冲突或已失效，请重新选择");
+    }
     rows.truncate(20);
     let count = rows.len();
     for (video, score, hits) in rows {
-        let aid = video_stat::Entity::find()
-            .filter(video_stat::Column::Bvid.eq(video.bvid.clone()))
-            .order_by_desc(video_stat::Column::RecordedAt)
-            .one(db)
-            .await?
-            .and_then(|stat| stat.aid);
+        let aid = if let Some(aid) = verified.get(&video.bvid) {
+            Some(*aid)
+        } else {
+            let local = video_stat::Entity::find()
+                .filter(video_stat::Column::Bvid.eq(video.bvid.clone()))
+                .order_by_desc(video_stat::Column::RecordedAt)
+                .one(db)
+                .await?
+                .and_then(|stat| stat.aid);
+            if local.is_none() && !model_services::is_demo() {
+                let detail = video_detail(bili_client, &video.bvid).await?;
+                ensure!(detail.bvid == video.bvid, "BV 与详情不匹配");
+                Some(detail.aid)
+            } else {
+                local
+            }
+        };
         let action = if plan.favorite_action == "remove" {
             "remove"
         } else {
@@ -1618,7 +1891,9 @@ async fn build_local_candidates(
             "ruleHits": hits,
             "liveFrameStatus": "local_fixture"
         });
-        let reason = if hits > 0 {
+        let reason = if explicit {
+            format!("你在原回答中指定的视频 · {}", video.bvid)
+        } else if hits > 0 {
             format!(
                 "命中 {} 个已确认关键词；UP {} 仅作为上传者元数据。",
                 hits, video.upper_name
@@ -1636,7 +1911,7 @@ async fn build_local_candidates(
             upper_id: Set(video.upper_id),
             upper_name: Set(video.upper_name.clone()),
             action: Set(action.to_string()),
-            selected: Set(true),
+            selected: Set(explicit && aid.is_some()),
             score: Set(score),
             reason: Set(reason),
             evidence_json: Set(evidence),
@@ -1647,6 +1922,77 @@ async fn build_local_candidates(
         .await?;
     }
     Ok(count)
+}
+
+async fn requested_videos(db: &DatabaseConnection, conversation_id: i64, ctx: &Value) -> Result<Vec<String>> {
+    let Some(items) = ctx.get("selectedSources") else {
+        return Ok(Vec::new());
+    };
+    let refs = items.as_array().context("视频引用格式错误")?;
+    ensure!(refs.len() <= 20, "最多指定 20 条来源");
+    let mut out = Vec::new();
+    for item in refs {
+        let mid = item["messageId"].as_i64().context("缺少来源消息")?;
+        let bv = item["bvid"].as_str().context("缺少来源 BV")?;
+        let msg = operator_message::Entity::find_by_id(mid)
+            .filter(operator_message::Column::ConversationId.eq(conversation_id))
+            .filter(operator_message::Column::Role.eq("assistant"))
+            .one(db)
+            .await?
+            .context("无效的来源消息")?;
+        ensure!(
+            msg.metadata_json
+                .as_ref()
+                .and_then(|m| m["sources"].as_array())
+                .is_some_and(|rows| rows.iter().any(|v| v["bvid"] == bv)),
+            "该回答没有此来源"
+        );
+        if !out.iter().any(|v| v == bv) {
+            out.push(bv.to_owned());
+        }
+    }
+    Ok(out)
+}
+
+async fn folder_members(db: &DatabaseConnection, client: &BiliClient, folder_id: i64) -> Result<Vec<FavoriteResource>> {
+    if model_services::is_demo() {
+        let folder = favorite::Entity::find()
+            .filter(favorite::Column::FId.eq(folder_id))
+            .one(db)
+            .await?
+            .context("收藏夹不存在")?;
+        return Ok(video::Entity::find()
+            .filter(video::Column::FavoriteId.eq(folder.id))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|v| FavoriteResource {
+                aid: 0,
+                bvid: v.bvid,
+                title: v.name,
+                cover: v.cover,
+                upper_id: v.upper_id,
+                upper_name: v.upper_name,
+            })
+            .collect());
+    }
+    let folder = list_favorite_folders(db, client)
+        .await?
+        .into_iter()
+        .find(|f| f.id == folder_id)
+        .context("目标收藏夹不存在")?;
+    let total = usize::try_from(folder.media_count)?;
+    ensure!(total <= 2000, "收藏夹超过 2000 条，无法在本次预算内核实，已取消操作");
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for page in 1..=total.div_ceil(20) {
+        for row in favorite_resources(client, folder_id, page as u64, 20).await? {
+            ensure!(row.aid > 0 && seen.insert(row.aid), "收藏夹分页异常，请刷新重试");
+            rows.push(row);
+        }
+    }
+    ensure!(rows.len() == total, "收藏夹内容已变化，本次未执行，请刷新重试");
+    Ok(rows)
 }
 
 async fn ensure_existing_folder(db: &DatabaseConnection, bili_client: &BiliClient, folder_id: i64) -> Result<()> {
@@ -1680,30 +2026,6 @@ async fn write_favorite_batch(
     let credential = VersionedConfig::get().read().credential.clone();
     bili_client
         .operator_write_favorites(&credential, action, folder_id, aids)
-        .await?;
-    Ok(())
-}
-
-async fn mark_change_error(
-    db: &DatabaseConnection,
-    task_id: i64,
-    folder_id: i64,
-    bvid: &str,
-    error: &str,
-) -> Result<()> {
-    operator_favorite_change::Entity::update_many()
-        .col_expr(
-            operator_favorite_change::Column::Status,
-            sea_orm::sea_query::Expr::value("failed"),
-        )
-        .col_expr(
-            operator_favorite_change::Column::Error,
-            sea_orm::sea_query::Expr::value(Some(error.to_string())),
-        )
-        .filter(operator_favorite_change::Column::TaskId.eq(task_id))
-        .filter(operator_favorite_change::Column::FolderId.eq(folder_id))
-        .filter(operator_favorite_change::Column::Bvid.eq(bvid))
-        .exec(db)
         .await?;
     Ok(())
 }
@@ -1751,7 +2073,11 @@ async fn update_conversation_after_message(
         id: Set(conversation.id),
         task_id: Set(Some(task_id)),
         status: Set("active".to_string()),
-        summary: Set(truncate(assistant_text, 300)),
+        summary: if conversation.context_json["compressedThrough"].is_i64() {
+            Default::default()
+        } else {
+            Set(truncate(assistant_text, 300))
+        },
         updated_at: Set(now),
         last_message_at: Set(now),
         title: Set(if conversation.title == "新的维护对话" {
@@ -1989,13 +2315,13 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn search_returns_cross_uploader_sources_without_favorite_actions() -> Result<()> {
+    async fn offline_search_approval_resume_and_compaction() -> Result<()> {
         use sea_orm::IntoActiveModel;
         // 在独立进程中启用离线夹具，不修改并行测试的环境变量。
         if !model_services::is_demo() {
             let status = std::process::Command::new(std::env::current_exe()?)
                 .env("BILI_EYE_OPERATOR_DEMO", "1")
-                .arg("search_returns_cross_uploader_sources_without_favorite_actions")
+                .arg("offline_search_approval_resume_and_compaction")
                 .status()?;
             ensure!(status.success(), "离线检索测试失败");
             return Ok(());
@@ -2046,6 +2372,180 @@ mod tests {
         assert_ne!(sources[0]["mid"], sources[1]["mid"]);
         assert!(result.approvals.is_empty());
         assert_eq!(result.task.unwrap().status, "completed");
+        assert_eq!(operator_usage::Entity::find().count(&db).await?, 2);
+        assert_eq!(reply.metadata.as_ref().unwrap()["usage"]["calls"], 2);
+        let usage = operator_usage::Entity::find().all(&db).await?;
+        assert_eq!(
+            reply.metadata.as_ref().unwrap()["usage"]["tokens"],
+            usage.iter().map(|row| row.total_tokens).sum::<i64>()
+        );
+        assert!(reply.metadata.as_ref().unwrap()["usage"]["costMicros"].is_null());
+        assert!(usage.iter().all(|row| row.cost_micros == -1));
+        let folder = create_favorite_folder(&db, &client, "fixture", 1).await?;
+        for id in 1..=2 {
+            video_stat::Model {
+                id,
+                bvid: format!("BVDEMO{id:06}"),
+                aid: Some(100 + id),
+                ..Default::default()
+            }
+            .into_active_model()
+            .insert(&db)
+            .await?;
+        }
+        let refs =
+            json!([{"messageId":reply.id,"bvid":sources[0]["bvid"]},{"messageId":reply.id,"bvid":sources[1]["bvid"]}]);
+        let ctx = json!({"selectedSources":refs,"selectedFolderId":folder.id,"selectedFolderName":folder.name});
+        assert!(
+            requested_videos(
+                &db,
+                detail.conversation.id,
+                &json!({"selectedSources":[{"messageId":reply.id,"bvid":"BVDEMO000003"}]})
+            )
+            .await
+            .is_err()
+        );
+        let planned = send_message(
+            &db,
+            &client,
+            detail.conversation.id,
+            SendMessageRequest {
+                content: "把指定视频加入收藏".into(),
+                context: ctx,
+            },
+        )
+        .await?;
+        let task_id = planned.task.unwrap().id;
+        let preview = run_task(&db, &client, task_id).await?;
+        assert_eq!(preview.candidates.len(), 2);
+        let approval_id = preview.approvals[0].id;
+        let selected = &preview.candidates[1];
+        let decision = |folder_id| ApprovalDecisionRequest {
+            approved: true,
+            selected_ids: vec![selected.id],
+            folder_id: Some(folder_id),
+        };
+        assert!(
+            decide_approval(&db, approval_id, decision(folder.id + 1))
+                .await
+                .is_err()
+        );
+        let approved = decide_approval(&db, approval_id, decision(folder.id)).await?;
+        assert_eq!(approved.approvals[0].payload["items"][0]["bvid"], selected.bvid);
+        assert!(
+            select_candidates(&db, task_id, SelectCandidatesRequest { selected_ids: vec![] })
+                .await
+                .is_err()
+        );
+        assert!(
+            execute_task(
+                &db,
+                &client,
+                task_id,
+                ExecutionRequest {
+                    approval_id: approval_id + 1
+                }
+            )
+            .await
+            .is_err()
+        );
+        let done = execute_task(&db, &client, task_id, ExecutionRequest { approval_id }).await?;
+        assert_eq!(done.runs[0].current, 1);
+        let changes = operator_favorite_change::Entity::find().all(&db).await?;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].bvid, selected.bvid);
+        assert_eq!(changes[0].status, "simulated");
+        assert!(
+            execute_task(&db, &client, task_id, ExecutionRequest { approval_id })
+                .await
+                .is_err()
+        );
+
+        // A new approval for the same folder and videos is distinct from retrying
+        // the old one. Simulate a crash after the first ledger entry was committed.
+        let preview = run_task(&db, &client, task_id).await?;
+        let approval_id = preview.approvals[0].id;
+        let decision = ApprovalDecisionRequest {
+            approved: true,
+            selected_ids: preview.candidates.iter().map(|c| c.id).collect(),
+            folder_id: Some(folder.id),
+        };
+        decide_approval(&db, approval_id, decision).await?;
+        let first = &preview.candidates[0];
+        let prior = Utc::now().naive_utc() - chrono::Duration::hours(1);
+        let mut saved = changes[0].clone();
+        saved.id = 999;
+        saved.bvid = first.bvid.clone();
+        saved.idempotency_key = format!("{}:{}:{}:add", approval_id, folder.id, first.bvid);
+        saved.executed_at = Some(prior);
+        saved.into_active_model().insert(&db).await?;
+        operator_task::ActiveModel {
+            id: Set(task_id),
+            status: Set("failed".into()),
+            ..Default::default()
+        }
+        .update(&db)
+        .await?;
+        let retried = execute_task(&db, &client, task_id, ExecutionRequest { approval_id }).await?;
+        assert_eq!(retried.runs[0].current, 2);
+        assert_eq!(operator_favorite_change::Entity::find().count(&db).await?, 3);
+        assert_eq!(
+            operator_favorite_change::Entity::find_by_id(999)
+                .one(&db)
+                .await?
+                .unwrap()
+                .executed_at,
+            Some(prior)
+        );
+
+        let pending = run_task(&db, &client, task_id).await?;
+        let obsolete = pending.approvals[0].id;
+        let newer = run_task(&db, &client, task_id).await?;
+        assert!(
+            newer
+                .approvals
+                .iter()
+                .any(|a| a.id == obsolete && a.status == "superseded")
+        );
+        assert!(
+            decide_approval(
+                &db,
+                obsolete,
+                ApprovalDecisionRequest {
+                    approved: true,
+                    selected_ids: vec![pending.candidates[0].id],
+                    folder_id: Some(folder.id)
+                }
+            )
+            .await
+            .is_err()
+        );
+
+        for n in 0..3 {
+            send_message(
+                &db,
+                &client,
+                detail.conversation.id,
+                SendMessageRequest {
+                    content: format!("检索 {n}"),
+                    context: json!({}),
+                },
+            )
+            .await?;
+        }
+        let compacted = compact_conversation(&db, detail.conversation.id).await?;
+        assert!(compacted.conversation.summary.contains("青桥停演"));
+        let next = send_message(
+            &db,
+            &client,
+            detail.conversation.id,
+            SendMessageRequest {
+                content: "其他作品".into(),
+                context: json!({}),
+            },
+        )
+        .await?;
+        assert_eq!(next.conversation.summary, compacted.conversation.summary);
         Ok(())
     }
 

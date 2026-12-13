@@ -12,30 +12,36 @@
 	let objectUrl = '';
 	let controller: AbortController | undefined;
 
-	onMount(() => {
-		controller = new AbortController();
+	let failed = false;
+	onMount(load);
+	function load() {
+		controller?.abort();
+		if (objectUrl) URL.revokeObjectURL(objectUrl);
+		src = objectUrl = '';
+		failed = false;
+		const request = new AbortController();
+		controller = request;
 		const token = api.getAuthToken();
 		const headers: HeadersInit = token ? { Authorization: token } : {};
 		const params = new URLSearchParams({ name });
 
 		fetch(`/api/dynamic-sources/${sourceId}/dynamics/${dynamicId}/file?${params}`, {
 			headers,
-			signal: controller.signal
+			signal: request.signal
 		})
 			.then((response) => {
 				if (!response.ok) throw new Error(`图片加载失败: ${response.status}`);
 				return response.blob();
 			})
 			.then((blob) => {
+				if (request.signal.aborted) return;
 				objectUrl = URL.createObjectURL(blob);
 				src = objectUrl;
 			})
 			.catch(() => {
-				// 图片不存在时保持空白，不影响动态详情的其余内容。
+				if (!request.signal.aborted) failed = true;
 			});
-
-		return () => controller?.abort();
-	});
+	}
 
 	onDestroy(() => {
 		controller?.abort();
@@ -43,6 +49,12 @@
 	});
 </script>
 
-{#if src}
-	<img {src} {alt} class={className} />
+{#if failed}
+	<button type="button" class="rounded border p-3 text-xs" onclick={load}
+		>{alt} 加载失败 · 重试</button
+	>
+{:else if src}
+	<img {src} {alt} class={className} onerror={() => (failed = true)} />
+{:else}
+	<span class="text-muted-foreground text-xs">正在加载{alt}…</span>
 {/if}

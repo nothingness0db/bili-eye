@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import { afterNavigate } from '$app/navigation';
+	import { onDestroy, tick } from 'svelte';
+	import { afterNavigate, beforeNavigate, replaceState } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Badge } from '$lib/components/ui/badge/index.js';
@@ -39,6 +39,54 @@
 	let dynamicTotalCount = 0;
 	let showDeletedOnly = false;
 	const dynamicPageSize = 20;
+	let section = 'feed';
+	let canSyncReplies = false;
+	let sourceEnabled = false;
+	let retryQuery: { page: number; deleted: boolean } | null = null;
+	let pendingRestore = false;
+
+	function persistView() {
+		const url = new URL($page.url);
+		url.searchParams.set('tab', section);
+		url.searchParams.set('p', String(dynamicPage + 1));
+		if (showDeletedOnly) url.searchParams.set('deleted', '1');
+		else url.searchParams.delete('deleted');
+		replaceState(url, $page.state);
+	}
+	function positionKey() {
+		return (
+			'bili-eye:dynamic:' + sourceId + ':' + section + ':' + dynamicPage + ':' + showDeletedOnly
+		);
+	}
+	function rememberPosition() {
+		if (!sourceId) return;
+		try {
+			sessionStorage.setItem(
+				positionKey(),
+				String(document.getElementById('main')?.scrollTop ?? 0)
+			);
+		} catch {
+			/* storage blocked */
+		}
+	}
+	async function restorePosition() {
+		const key = positionKey();
+		await tick();
+		if (key !== positionKey()) return;
+		try {
+			document.getElementById('main')?.scrollTo({ top: Number(sessionStorage.getItem(key)) || 0 });
+		} catch {
+			/* private browsing */
+		}
+	}
+	function switchSection(next: string) {
+		if (section === next) return;
+		rememberPosition();
+		section = next;
+		persistView();
+		void restorePosition();
+	}
+	beforeNavigate(rememberPosition);
 	let loading = false;
 	let rescanningAll = false;
 	let scanningProfile = false;
@@ -137,9 +185,21 @@
 			if (current !== dataSequence) return;
 			stats = statsResponse.data;
 			statsRevision += 1;
+			sourceEnabled = dynamicsResponse.data.sourceEnabled;
+			canSyncReplies = sourceEnabled && dynamicsResponse.data.syncReply;
 			dynamics = dynamicsResponse.data.dynamics;
 			dynamicTotalCount = dynamicsResponse.data.totalCount;
+			retryQuery = null;
 			setBreadcrumb([{ label: '动态源', href: '/dynamic-sources' }, { label: stats.upperName }]);
+			const last = Math.max(0, Math.ceil(dynamicTotalCount / dynamicPageSize) - 1);
+			if (dynamicPage > last) {
+				await loadDynamicPage(last);
+				return;
+			}
+			if (pendingRestore) {
+				pendingRestore = false;
+				void restorePosition();
+			}
 		} catch (error) {
 			if (current !== dataSequence) return;
 			loadError = (error as ApiError).message;
@@ -151,34 +211,44 @@
 		}
 	}
 
-	async function loadDynamicPage(nextPage: number) {
+	async function loadDynamicPage(nextPage: number, deleted = showDeletedOnly) {
 		const current = ++dataSequence;
-		dynamicPage = nextPage;
 		loading = true;
+		retryQuery = null;
 		try {
 			const response = await api.getDynamicSourceDynamics(
 				sourceId,
 				nextPage,
 				dynamicPageSize,
-				showDeletedOnly ? false : undefined
+				deleted ? false : undefined
 			);
 			if (current !== dataSequence) return;
+			const last = Math.max(0, Math.ceil(response.data.totalCount / dynamicPageSize) - 1);
+			if (nextPage > last) {
+				await loadDynamicPage(last, deleted);
+				return;
+			}
 			dynamics = response.data.dynamics;
 			dynamicTotalCount = response.data.totalCount;
+			sourceEnabled = response.data.sourceEnabled;
+			canSyncReplies = sourceEnabled && response.data.syncReply;
+			dynamicPage = nextPage;
+			showDeletedOnly = deleted;
+			persistView();
+			await tick();
+			if (current === dataSequence) document.getElementById('main')?.scrollTo({ top: 0 });
 		} catch (error) {
 			if (current !== dataSequence) return;
-			toast.error('加载动态列表失败', {
-				description: (error as ApiError).message
-			});
+			retryQuery = { page: nextPage, deleted };
+			toast.error('加载动态列表失败', { description: (error as ApiError).message });
 		} finally {
 			if (current === dataSequence) loading = false;
 		}
 	}
 
 	async function setDeletedFilter(deletedOnly: boolean) {
-		if (showDeletedOnly === deletedOnly) return;
-		showDeletedOnly = deletedOnly;
-		await loadDynamicPage(0);
+		if (!loading && showDeletedOnly === deletedOnly && !retryQuery) return;
+		await loadDynamicPage(0, deletedOnly);
 	}
 
 	async function scanProfileNow() {
@@ -279,9 +349,16 @@
 			sourceId = nextSourceId;
 			stats = null;
 			dynamics = [];
-			dynamicPage = 0;
+			const params = $page.url.searchParams;
+			const requested = Number(params.get('p'));
+			dynamicPage = Number.isSafeInteger(requested) && requested > 0 ? requested - 1 : 0;
 			dynamicTotalCount = 0;
-			showDeletedOnly = false;
+			section = ['stats', 'history'].includes(params.get('tab') ?? '')
+				? params.get('tab')!
+				: 'feed';
+			showDeletedOnly = params.get('deleted') === '1';
+			retryQuery = null;
+			pendingRestore = true;
 			showDetailDialog = false;
 			lastDetailTarget = '';
 			setBreadcrumb([{ label: '动态源', href: '/dynamic-sources' }, { label: '动态源详情' }]);
@@ -342,7 +419,7 @@
 					</div>
 				</div>
 			</div>
-			<Button size="sm" variant="outline" href="#elec-stats">充电榜</Button>
+			<Button size="sm" variant="outline" href="/dynamic-sources">管理动态源</Button>
 			<Button
 				size="sm"
 				variant="outline"
@@ -365,280 +442,311 @@
 			</Button>
 		</div>
 
-		<!-- 数据折线图 -->
-		<div class="flex items-center justify-between">
-			<span class="text-sm font-medium">账号数据趋势</span>
-			<div class="flex items-center gap-1">
-				{#each RANGE_OPTIONS as opt (opt.label)}
-					<Button
-						size="sm"
-						variant={rangeDays === opt.days ? 'default' : 'ghost'}
-						onclick={() => (rangeDays = opt.days)}
-						class="h-7 px-2 text-xs"
-					>
-						{opt.label}
-					</Button>
-				{/each}
-			</div>
-		</div>
-		<div class="grid gap-6 lg:grid-cols-2">
-			{#each METRICS as metric (metric.key)}
-				<div class="rounded-lg border p-4">
-					<div class="mb-3 flex items-center justify-between">
-						<span class="text-sm font-medium">{metric.label}</span>
-						{#if stats.stats.length > 0}
-							<span class="text-foreground/80 text-lg font-semibold">
-								{latestMetricValue(metric.key).toLocaleString()}
-							</span>
-						{/if}
-					</div>
-					{#if filteredStats().length > 1}
-						<Chart.Container
-							config={chartConfig(metric.label, metric.color)}
-							class="h-[150px] w-full"
-						>
-							<AreaChart
-								data={buildChartData(filteredStats(), metric.key)}
-								x="time"
-								xDomain={chartXDomain()}
-								axis="x"
-								series={[
-									{
-										key: 'value',
-										label: metric.label,
-										color: metric.color
-									}
-								]}
-								props={{
-									area: {
-										curve: curveNatural,
-										line: { class: 'stroke-1' }
-									}
-								}}
-							>
-								{#snippet tooltip({ context })}
-									<MyChartTooltip {context} indicator="line" />
-								{/snippet}
-							</AreaChart>
-						</Chart.Container>
-					{:else if filteredStats().length === 1}
-						<div class="text-muted-foreground flex h-[150px] items-center justify-center text-sm">
-							该时间范围内仅 1 条记录，需至少 2 条才能绘制趋势图
-						</div>
-					{:else}
-						<div class="text-muted-foreground flex h-[150px] items-center justify-center text-sm">
-							{rangeDays === null
-								? '数据不足，等待记录（下一轮任务执行后）'
-								: '该时间范围内暂无数据'}
-						</div>
-					{/if}
-				</div>
+		<nav class="flex flex-wrap items-center gap-2 border-b pb-3" aria-label="动态源视图">
+			{#each [['feed', '动态'], ['stats', '统计'], ['history', '资料历史']] as tab (tab[0])}
+				<Button
+					size="sm"
+					variant={section === tab[0] ? 'secondary' : 'ghost'}
+					aria-pressed={section === tab[0]}
+					onclick={() => switchSection(tab[0])}>{tab[1]}</Button
+				>
 			{/each}
-		</div>
-
-		<!-- 名字/签名版本历史 -->
-		<div class="rounded-lg border p-4">
-			<div class="mb-3 flex items-center gap-2">
-				<HistoryIcon class="h-4 w-4" />
-				<span class="text-sm font-medium">名字 / 签名版本历史</span>
-			</div>
-			{#if stats.versions.length > 0}
-				<div class="space-y-3">
-					{#each [...stats.versions].reverse() as version, i (i)}
-						<div class="flex items-start gap-3">
-							<img src={version.face} alt="avatar" class="mt-0.5 h-8 w-8 rounded-full" />
-							<div class="flex-1">
-								<div class="flex items-center gap-2">
-									<span class="font-medium">{version.name}</span>
-									<Badge variant="secondary" class="text-xs">
-										{new Date(version.startAt).toLocaleString('zh-CN')}
-									</Badge>
-									{#if version.endAt}
-										<span class="text-muted-foreground text-xs">
-											→ {new Date(version.endAt).toLocaleString('zh-CN')}
-										</span>
-									{:else}
-										<span class="text-muted-foreground text-xs">→ 至今</span>
-									{/if}
-								</div>
-								<div class="text-muted-foreground mt-0.5 text-sm">
-									{version.sign || '（无签名）'}
-								</div>
-							</div>
-						</div>
-					{/each}
-				</div>
-			{:else}
-				<div class="text-muted-foreground py-4 text-center text-sm">暂无记录</div>
-			{/if}
-		</div>
-
-		<!-- 动态列表（手动重扫评论） -->
-		<SourceElecStats {sourceId} refreshKey={statsRevision} />
-		<SourceVideoStats {sourceId} refreshKey={statsRevision} />
-
-		<div class="rounded-lg border p-4">
-			<div class="mb-3 flex items-center justify-between">
-				<div class="flex items-center gap-2">
-					<MessagesSquareIcon class="h-4 w-4" />
-					<span class="text-sm font-medium">动态列表（评论自动同步至发布后 30 天）</span>
-					<span class="text-muted-foreground text-xs"
-						>1 天内每小时，2–7 天每 6 小时，8–30 天每 24 小时</span
-					>
-				</div>
-				<div class="flex items-center gap-2">
-					<div class="flex items-center rounded-md border p-0.5">
+		</nav>
+		{#if section === 'stats'}
+			<!-- 数据折线图 -->
+			<div class="flex items-center justify-between">
+				<span class="text-sm font-medium">账号数据趋势</span>
+				<div class="flex items-center gap-1">
+					{#each RANGE_OPTIONS as opt (opt.label)}
 						<Button
 							size="sm"
-							variant={showDeletedOnly ? 'ghost' : 'secondary'}
-							onclick={() => setDeletedFilter(false)}
-							class="h-7 px-2 text-xs">全部</Button
-						><Button
-							size="sm"
-							variant={showDeletedOnly ? 'secondary' : 'ghost'}
-							onclick={() => setDeletedFilter(true)}
-							class="h-7 px-2 text-xs">只看已删除</Button
+							variant={rangeDays === opt.days ? 'default' : 'ghost'}
+							onclick={() => (rangeDays = opt.days)}
+							class="h-7 px-2 text-xs"
 						>
-					</div>
-					<Button
-						size="sm"
-						variant="outline"
-						onclick={scanDeletedNow}
-						disabled={scanningDeleted}
-						class="flex items-center gap-2"
-					>
-						<ScanSearchIcon class="h-3.5 w-3.5" />
-						{scanningDeleted ? '触发中...' : '检查动态删除'}
-					</Button>
-					<Button
-						size="sm"
-						variant="outline"
-						onclick={rescanAll}
-						disabled={rescanningAll}
-						class="flex items-center gap-2"
-					>
-						<RefreshCwIcon class="h-3.5 w-3.5" />
-						{rescanningAll ? '标记中...' : '全部重扫评论'}
-					</Button>
+							{opt.label}
+						</Button>
+					{/each}
 				</div>
 			</div>
-			{#if dynamics.length > 0}
-				<div class="overflow-x-auto">
-					<Table.Root>
-						<Table.Header>
-							<Table.Row>
-								<Table.Head class="w-[15%]">发布时间</Table.Head>
-								<Table.Head class="w-[18%]">类型</Table.Head>
-								<Table.Head>内容</Table.Head>
-								<Table.Head class="w-[8%]">评论数</Table.Head>
-								<Table.Head class="w-[12%]">状态</Table.Head>
-								<Table.Head class="w-[10%] text-right">操作</Table.Head>
-							</Table.Row>
-						</Table.Header>
-						<Table.Body>
-							{#each dynamics as dyn (dyn.id)}
-								<Table.Row>
-									<Table.Cell>
-										{new Date(dyn.pubTs).toLocaleString('zh-CN')}
-									</Table.Cell>
-									<Table.Cell>
-										<Badge variant="secondary" class="font-mono text-xs">
-											{dyn.dynType.replace('DYNAMIC_TYPE_', '')}
+			<div class="grid gap-6 lg:grid-cols-2">
+				{#each METRICS as metric (metric.key)}
+					<div class="rounded-lg border p-4">
+						<div class="mb-3 flex items-center justify-between">
+							<span class="text-sm font-medium">{metric.label}</span>
+							{#if stats.stats.length > 0}
+								<span class="text-foreground/80 text-lg font-semibold">
+									{latestMetricValue(metric.key).toLocaleString()}
+								</span>
+							{/if}
+						</div>
+						{#if filteredStats().length > 1}
+							<Chart.Container
+								config={chartConfig(metric.label, metric.color)}
+								class="h-[150px] w-full"
+							>
+								<AreaChart
+									data={buildChartData(filteredStats(), metric.key)}
+									x="time"
+									xDomain={chartXDomain()}
+									axis="x"
+									series={[
+										{
+											key: 'value',
+											label: metric.label,
+											color: metric.color
+										}
+									]}
+									props={{
+										area: {
+											curve: curveNatural,
+											line: { class: 'stroke-1' }
+										}
+									}}
+								>
+									{#snippet tooltip({ context })}
+										<MyChartTooltip {context} indicator="line" />
+									{/snippet}
+								</AreaChart>
+							</Chart.Container>
+						{:else if filteredStats().length === 1}
+							<div class="text-muted-foreground flex h-[150px] items-center justify-center text-sm">
+								该时间范围内仅 1 条记录，需至少 2 条才能绘制趋势图
+							</div>
+						{:else}
+							<div class="text-muted-foreground flex h-[150px] items-center justify-center text-sm">
+								{rangeDays === null
+									? '数据不足，等待记录（下一轮任务执行后）'
+									: '该时间范围内暂无数据'}
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</div>
+
+			<SourceElecStats {sourceId} refreshKey={statsRevision} />
+			<SourceVideoStats {sourceId} refreshKey={statsRevision} />
+		{:else if section === 'history'}
+			<!-- 名字/签名版本历史 -->
+			<div class="rounded-lg border p-4">
+				<div class="mb-3 flex items-center gap-2">
+					<HistoryIcon class="h-4 w-4" />
+					<span class="text-sm font-medium">名字 / 签名版本历史</span>
+				</div>
+				{#if stats.versions.length > 0}
+					<div class="space-y-3">
+						{#each [...stats.versions].reverse() as version, i (i)}
+							<div class="flex items-start gap-3">
+								<img src={version.face} alt="avatar" class="mt-0.5 h-8 w-8 rounded-full" />
+								<div class="flex-1">
+									<div class="flex items-center gap-2">
+										<span class="font-medium">{version.name}</span>
+										<Badge variant="secondary" class="text-xs">
+											{new Date(version.startAt).toLocaleString('zh-CN')}
 										</Badge>
-									</Table.Cell>
-									<Table.Cell class="max-w-[300px]">
-										<span class="text-muted-foreground line-clamp-1 text-sm">
-											{dyn.content || '（无正文）'}
-										</span>
-									</Table.Cell>
-									<Table.Cell>
-										<Badge variant="secondary" class="flex w-fit items-center gap-1">
-											<MessagesSquareIcon class="h-3 w-3" />
-											{dyn.commentCount}
-										</Badge>
-									</Table.Cell>
-									<Table.Cell>
-										{#if !dyn.valid}
-											<Badge variant="secondary" class="flex w-fit items-center gap-1.5">
-												已删除（本地保留）
-											</Badge>
-										{:else if dyn.rescanReply}
-											<Badge class="flex w-fit items-center gap-1.5 bg-amber-600 text-amber-50">
-												<RefreshCwIcon class="h-3 w-3" />
-												{dyn.replySyncStarted ? '等待续抓' : '等待重扫'}
-											</Badge>
-										{:else if !dyn.path}
-											<Badge class="flex w-fit items-center gap-1.5 bg-rose-700 text-rose-100">
-												待处理
-											</Badge>
-										{:else if !dyn.replySyncedAt && dyn.commentCount > 0 && dyn.replyCount === 0}
-											<Badge class="flex w-fit items-center gap-1.5 bg-amber-600 text-amber-50">
-												<RefreshCwIcon class="h-3 w-3" />
-												评论待补拉
-											</Badge>
-										{:else if !dyn.replySyncedAt && dyn.commentCount > 0 && dyn.replyCount < dyn.commentCount}
-											<Badge variant="secondary" class="flex w-fit items-center gap-1.5">
-												评论部分同步（{dyn.replyCount}/{dyn.commentCount}）
-											</Badge>
+										{#if version.endAt}
+											<span class="text-muted-foreground text-xs">
+												→ {new Date(version.endAt).toLocaleString('zh-CN')}
+											</span>
 										{:else}
-											<Badge
-												class="flex w-fit items-center gap-1.5 bg-emerald-700 text-emerald-100"
-											>
-												已同步
-											</Badge>
+											<span class="text-muted-foreground text-xs">→ 至今</span>
 										{/if}
-									</Table.Cell>
-									<Table.Cell class="text-right">
-										<Tooltip.Root disableHoverableContent={true}>
-											<Tooltip.Trigger>
-												<Button
-													size="sm"
-													variant="outline"
-													onclick={() => openDetail(dyn.id)}
-													class="h-8 w-8 p-0"
-												>
-													<EyeIcon class="h-3 w-3" />
-												</Button>
-											</Tooltip.Trigger>
-											<Tooltip.Content>
-												<p class="text-xs">查看正文与评论</p>
-											</Tooltip.Content>
-										</Tooltip.Root>
-										<Tooltip.Root disableHoverableContent={true}>
-											<Tooltip.Trigger>
-												<Button
-													size="sm"
-													variant="outline"
-													onclick={() => rescanSingle(dyn.id)}
-													disabled={rescanningIds.has(dyn.id)}
-													class="h-8 w-8 p-0"
-												>
-													<RefreshCwIcon class="h-3 w-3" />
-												</Button>
-											</Tooltip.Trigger>
-											<Tooltip.Content>
-												<p class="text-xs">重扫该动态的评论</p>
-											</Tooltip.Content>
-										</Tooltip.Root>
-									</Table.Cell>
-								</Table.Row>
-							{/each}
-						</Table.Body>
-					</Table.Root>
-				</div>
-				<Pagination
-					currentPage={dynamicPage}
-					totalPages={Math.ceil(dynamicTotalCount / dynamicPageSize)}
-					onPageChange={loadDynamicPage}
-				/>
-			{:else}
-				<div class="text-muted-foreground py-8 text-center text-sm">
-					{showDeletedOnly
-						? '\u6682\u65e0\u5df2\u5220\u9664\u52a8\u6001'
-						: '\u6682\u65e0\u52a8\u6001'}
-				</div>
+									</div>
+									<div class="text-muted-foreground mt-0.5 text-sm">
+										{version.sign || '（无签名）'}
+									</div>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{:else}
+					<div class="text-muted-foreground py-4 text-center text-sm">暂无记录</div>
+				{/if}
+			</div>
+		{:else}
+			{#if !sourceEnabled}
+				<p class="text-sm">此动态源尚未启用，当前仅显示本地归档。可在动态源管理页启用。</p>
 			{/if}
-		</div>
+			<div class="rounded-lg border p-4">
+				<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+					<div class="flex items-center gap-2">
+						<MessagesSquareIcon class="h-4 w-4" />
+						<span class="text-sm font-medium">动态 · {dynamicTotalCount}</span>
+						<span class="text-muted-foreground text-xs"
+							>{canSyncReplies ? '评论自动同步至发布后 30 天' : '评论同步已停用'}</span
+						>
+					</div>
+					<div class="flex flex-wrap items-center gap-2">
+						<div class="flex items-center rounded-md border p-0.5">
+							<Button
+								size="sm"
+								variant={showDeletedOnly ? 'ghost' : 'secondary'}
+								onclick={() => setDeletedFilter(false)}
+								class="h-7 px-2 text-xs">全部</Button
+							><Button
+								size="sm"
+								variant={showDeletedOnly ? 'secondary' : 'ghost'}
+								onclick={() => setDeletedFilter(true)}
+								class="h-7 px-2 text-xs">只看已删除</Button
+							>
+						</div>
+						<Button
+							size="sm"
+							variant="outline"
+							onclick={scanDeletedNow}
+							disabled={scanningDeleted}
+							class="flex items-center gap-2"
+						>
+							<ScanSearchIcon class="h-3.5 w-3.5" />
+							{scanningDeleted ? '触发中...' : '检查动态删除'}
+						</Button>
+						<Button
+							size="sm"
+							variant="outline"
+							onclick={rescanAll}
+							disabled={rescanningAll || !canSyncReplies}
+							class="flex items-center gap-2"
+						>
+							<RefreshCwIcon class="h-3.5 w-3.5" />
+							{rescanningAll ? '标记中...' : '全部重扫评论'}
+						</Button>
+					</div>
+				</div>
+				{#if retryQuery}
+					{@const retry = retryQuery}
+					<div role="alert" class="mb-3 flex items-center gap-2 text-sm">
+						加载失败，仍显示上次成功的列表。
+						<Button
+							size="sm"
+							variant="outline"
+							onclick={() => loadDynamicPage(retry.page, retry.deleted)}>重试</Button
+						>
+					</div>
+				{:else if loading}<p role="status" class="text-sm">正在更新列表…</p>{/if}
+				{#if dynamics.length > 0}
+					<div class="overflow-x-auto">
+						<Table.Root>
+							<Table.Header>
+								<Table.Row>
+									<Table.Head class="w-[15%]">发布时间</Table.Head>
+									<Table.Head class="w-[18%]">类型</Table.Head>
+									<Table.Head>内容</Table.Head>
+									<Table.Head class="w-[8%]">归档时评论</Table.Head>
+									<Table.Head class="w-[12%]">状态</Table.Head>
+									<Table.Head class="w-[10%] text-right">操作</Table.Head>
+								</Table.Row>
+							</Table.Header>
+							<Table.Body>
+								{#each dynamics as dyn (dyn.id)}
+									<Table.Row>
+										<Table.Cell>
+											{new Date(dyn.pubTs).toLocaleString('zh-CN')}
+										</Table.Cell>
+										<Table.Cell>
+											<Badge variant="secondary" class="font-mono text-xs">
+												{dyn.dynType.replace('DYNAMIC_TYPE_', '')}
+											</Badge>
+										</Table.Cell>
+										<Table.Cell class="max-w-[300px]">
+											<button
+												type="button"
+												class="line-clamp-2 text-left text-sm hover:underline"
+												onclick={() => openDetail(dyn.id)}
+											>
+												{dyn.content || '（无正文，查看详情）'}
+											</button>
+										</Table.Cell>
+										<Table.Cell>
+											<Badge variant="secondary" class="flex w-fit items-center gap-1">
+												<MessagesSquareIcon class="h-3 w-3" />
+												{dyn.commentCount}
+											</Badge>
+										</Table.Cell>
+										<Table.Cell>
+											{#if !dyn.valid}
+												<Badge variant="secondary" class="flex w-fit items-center gap-1.5">
+													已删除（本地保留）
+												</Badge>
+											{:else if !dyn.path}
+												<Badge variant="secondary">正文待归档</Badge>
+											{:else if !canSyncReplies}
+												<Badge variant="secondary">已归档 · 评论同步关闭</Badge>
+											{:else if dyn.rescanReply}
+												<Badge class="flex w-fit items-center gap-1.5 bg-amber-600 text-amber-50">
+													<RefreshCwIcon class="h-3 w-3" />
+													{dyn.replySyncStarted ? '等待续抓' : '等待重扫'}
+												</Badge>
+											{:else if dyn.replyUnavailable || !dyn.canRescan}
+												<Badge variant="secondary">已归档 · 评论区不可用</Badge>
+											{:else if !dyn.replySyncedAt && dyn.commentCount > 0 && dyn.replyCount === 0}
+												<Badge class="flex w-fit items-center gap-1.5 bg-amber-600 text-amber-50">
+													<RefreshCwIcon class="h-3 w-3" />
+													评论待补拉
+												</Badge>
+											{:else if !dyn.replySyncedAt && dyn.commentCount > 0 && dyn.replyCount < dyn.commentCount}
+												<Badge variant="secondary" class="flex w-fit items-center gap-1.5">
+													评论部分同步（{dyn.replyCount}/{dyn.commentCount}）
+												</Badge>
+											{:else}
+												<Badge
+													class="flex w-fit items-center gap-1.5 bg-emerald-700 text-emerald-100"
+												>
+													已同步
+												</Badge>
+											{/if}
+										</Table.Cell>
+										<Table.Cell class="text-right">
+											<Tooltip.Root disableHoverableContent={true}>
+												<Tooltip.Trigger>
+													<Button
+														size="sm"
+														variant="outline"
+														onclick={() => openDetail(dyn.id)}
+														class="h-8 w-8 p-0"
+													>
+														<EyeIcon class="h-3 w-3" />
+													</Button>
+												</Tooltip.Trigger>
+												<Tooltip.Content>
+													<p class="text-xs">查看正文与评论</p>
+												</Tooltip.Content>
+											</Tooltip.Root>
+											<Tooltip.Root disableHoverableContent={true}>
+												<Tooltip.Trigger>
+													<Button
+														size="sm"
+														variant="outline"
+														onclick={() => rescanSingle(dyn.id)}
+														disabled={!dyn.canRescan || rescanningIds.has(dyn.id)}
+														class="h-8 w-8 p-0"
+													>
+														<RefreshCwIcon class="h-3 w-3" />
+													</Button>
+												</Tooltip.Trigger>
+												<Tooltip.Content>
+													<p class="text-xs">重扫该动态的评论</p>
+												</Tooltip.Content>
+											</Tooltip.Root>
+										</Table.Cell>
+									</Table.Row>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					</div>
+					<Pagination
+						currentPage={dynamicPage}
+						totalPages={Math.ceil(dynamicTotalCount / dynamicPageSize)}
+						onPageChange={loadDynamicPage}
+					/>
+				{:else}
+					<div class="text-muted-foreground py-8 text-center text-sm">
+						{showDeletedOnly
+							? '\u6682\u65e0\u5df2\u5220\u9664\u52a8\u6001'
+							: '\u6682\u65e0\u52a8\u6001'}
+					</div>
+				{/if}
+			</div>
+		{/if}
 	{:else}
 		<div class="flex flex-col items-center justify-center py-12">
 			<div class="text-muted-foreground mb-2">加载失败</div>

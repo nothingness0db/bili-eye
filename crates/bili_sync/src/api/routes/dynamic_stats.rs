@@ -173,7 +173,9 @@ pub async fn get_dynamic_source_dynamics(
     if let Some(valid) = params.valid {
         query = query.filter(dynamic::Column::Valid.eq(valid));
     }
-    let query = query.order_by_desc(dynamic::Column::PubTs);
+    let query = query
+        .order_by_desc(dynamic::Column::PubTs)
+        .order_by_desc(dynamic::Column::Id);
     let total_count = query.clone().count(&db).await?;
     let dynamics = query.paginate(&db, page_size).fetch_page(page).await?;
     let dynamic_ids = dynamics.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
@@ -216,6 +218,12 @@ pub async fn get_dynamic_source_dynamics(
             reply_count: reply_counts.get(&d.id).copied().unwrap_or(0),
             rescan_reply: d.rescan_reply,
             reply_sync_started: d.reply_sync_state.is_some(),
+            reply_unavailable: d.reply_unavailable,
+            can_rescan: source.enabled
+                && source.sync_reply
+                && d.valid
+                && d.comment_type > 0
+                && !d.comment_oid.is_empty(),
             reply_synced_at: d.reply_synced_at,
             path: d.path,
             valid: d.valid,
@@ -224,6 +232,8 @@ pub async fn get_dynamic_source_dynamics(
     Ok(ApiResponse::ok(DynamicDynamicsResponse {
         dynamics: items,
         total_count,
+        source_enabled: source.enabled,
+        sync_reply: source.sync_reply,
     }))
 }
 
@@ -336,8 +346,14 @@ pub async fn rescan_all_replies(
     let _guard = lock
         .try_lock()
         .map_err(|_| InnerApiError::BadRequest("该动态源正在同步，请待本轮完成后重试重扫评论".into()))?;
+    if !source.enabled || !source.sync_reply {
+        return Err(InnerApiError::BadRequest("请先启用动态源和评论同步".into()).into());
+    }
     let dynamics = dynamic::Entity::find()
         .filter(dynamic::Column::SourceId.eq(source.id))
+        .filter(dynamic::Column::Valid.eq(true))
+        .filter(dynamic::Column::CommentType.gt(0))
+        .filter(dynamic::Column::CommentOid.ne(""))
         .all(&db)
         .await?;
     let count = dynamics.len();
@@ -364,6 +380,14 @@ pub async fn rescan_single_reply(
     };
     if dyn_model.source_id != source.id {
         return Err(InnerApiError::BadRequest("dynamic does not belong to this source".to_string()).into());
+    }
+    if !source.enabled
+        || !source.sync_reply
+        || !dyn_model.valid
+        || dyn_model.comment_type <= 0
+        || dyn_model.comment_oid.is_empty()
+    {
+        return Err(InnerApiError::BadRequest("动态已删除、缺少评论区或同步已关闭，无法重扫".into()).into());
     }
     if !crate::workflow_dynamic::queue_reply_rescans(&[dyn_model], &db).await? {
         return Err(InnerApiError::BadRequest("同一评论区正在同步，请待本轮完成后重试重扫评论".into()).into());
@@ -406,6 +430,9 @@ mod tests {
         let model = dynamic::Model {
             id: "busy-source".into(),
             source_id: source.id,
+            valid: true,
+            comment_type: 1,
+            comment_oid: "123456789".into(),
             download_status: STATUS_COMPLETED,
             rescan_reply: true,
             reply_sync_state: Some(checkpoint.clone()),
@@ -565,7 +592,7 @@ mod tests {
                 page_size: Some(20),
                 valid: Some(false),
             }),
-            Extension(db),
+            Extension(db.clone()),
         )
         .await
         .map_err(|_| anyhow::anyhow!("dynamic list request failed"))?;
@@ -575,6 +602,16 @@ mod tests {
         assert_eq!(dynamics.len(), 1);
         assert_eq!(dynamics[0]["id"], "deleted-dynamic");
         assert_eq!(dynamics[0]["valid"], false);
+        assert_eq!(dynamics[0]["canRescan"], false);
+        assert!(
+            rescan_single_reply(Path((1_000_002, "deleted-dynamic".into())), Extension(db.clone()))
+                .await
+                .is_err()
+        );
+        let result = rescan_all_replies(Path(1_000_002), Extension(db))
+            .await
+            .map_err(|_| anyhow::anyhow!("rescan failed"))?;
+        assert_eq!(serde_json::to_value(result)?["data"], 0);
         Ok(())
     }
 }
