@@ -46,7 +46,6 @@ import type {
 	UpdateDynamicSourceRequest,
 	UpdateFilteredVideoStatusRequest,
 	UpdateFilteredVideoStatusResponse,
-	UpdateSubmissionHiddenRequest,
 	UpdateVideoSourceRequest,
 	UpdateVideoSourceResponse,
 	UpdateVideoStatusRequest,
@@ -56,6 +55,7 @@ import type {
 	VideoResponse,
 	VideoSourcesDetailsResponse,
 	VideoSourcesResponse,
+	VideoSourceType,
 	VideosRequest,
 	VideosResponse,
 	VideoStatListResponse,
@@ -376,11 +376,9 @@ class ApiClient {
 		return this.post<boolean>('/video-sources/submissions', request);
 	}
 
-	async setSubmissionHidden(
-		id: number,
-		request: UpdateSubmissionHiddenRequest
-	): Promise<ApiResponse<boolean>> {
-		return this.put<boolean>(`/video-sources/submissions/${id}/hidden`, request);
+	async setVideoSourceHidden(type: VideoSourceType, id: number, hidden: boolean) {
+		const path = type === 'watch_later' ? type : `${type}s`;
+		return this.put<boolean>(`/video-sources/${path}/${id}/hidden`, { hidden });
 	}
 
 	async getVideoSourcesDetails(): Promise<ApiResponse<VideoSourcesDetailsResponse>> {
@@ -681,8 +679,8 @@ const api = {
 	scanUpperCollections: (upperId: number) => apiClient.scanUpperCollections(upperId),
 	insertCollections: (request: InsertCollectionsRequest) => apiClient.insertCollections(request),
 	insertSubmission: (request: InsertSubmissionRequest) => apiClient.insertSubmission(request),
-	setSubmissionHidden: (id: number, request: UpdateSubmissionHiddenRequest) =>
-		apiClient.setSubmissionHidden(id, request),
+	setVideoSourceHidden: (type: VideoSourceType, id: number, hidden: boolean) =>
+		apiClient.setVideoSourceHidden(type, id, hidden),
 	getVideoSourcesDetails: () => apiClient.getVideoSourcesDetails(),
 	updateVideoSource: (type: string, id: number, request: UpdateVideoSourceRequest) =>
 		apiClient.updateVideoSource(type, id, request),

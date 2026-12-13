@@ -11,7 +11,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select, TransactionTrait, TryIntoModel,
+    QueryOrder, QuerySelect, QueryTrait, Select, TransactionTrait, TryIntoModel,
 };
 
 use crate::adapter::{VideoSource as _, VideoSourceEnum};
@@ -119,27 +119,46 @@ fn apply_created_at_filter(
     query
 }
 
-/// 只有来源为已隐藏投稿的视频从视频页查询和批量操作中排除。
-/// 其他来源的视频 submission_id 为 NULL，不会受隐藏投稿列表影响。
-async fn apply_hidden_submission_filter(
-    mut query: Select<video::Entity>,
-    db: &DatabaseConnection,
-) -> Result<Select<video::Entity>> {
-    let hidden_submission_ids = submission::Entity::find()
-        .select_only()
-        .column(submission::Column::Id)
-        .filter(submission::Column::Hidden.eq(true))
-        .into_tuple::<i32>()
-        .all(db)
-        .await?;
-    if !hidden_submission_ids.is_empty() {
-        query = query.filter(
-            video::Column::SubmissionId
-                .is_null()
-                .or(video::Column::SubmissionId.is_not_in(hidden_submission_ids)),
-        );
+/// 各来源拥有独立的本地 ID 空间。同一 BV 在其他来源的副本以及空外键不受影响。
+/// 将排除条件放在查询中，避免额外请求和大量隐藏来源导致的绑定参数上限。
+fn apply_source_visibility(mut query: Select<video::Entity>) -> Select<video::Entity> {
+    for (column, hidden) in [
+        (
+            video::Column::SubmissionId,
+            submission::Entity::find()
+                .select_only()
+                .column(submission::Column::Id)
+                .filter(submission::Column::Hidden.eq(true))
+                .into_query(),
+        ),
+        (
+            video::Column::CollectionId,
+            collection::Entity::find()
+                .select_only()
+                .column(collection::Column::Id)
+                .filter(collection::Column::Hidden.eq(true))
+                .into_query(),
+        ),
+        (
+            video::Column::FavoriteId,
+            favorite::Entity::find()
+                .select_only()
+                .column(favorite::Column::Id)
+                .filter(favorite::Column::Hidden.eq(true))
+                .into_query(),
+        ),
+        (
+            video::Column::WatchLaterId,
+            watch_later::Entity::find()
+                .select_only()
+                .column(watch_later::Column::Id)
+                .filter(watch_later::Column::Hidden.eq(true))
+                .into_query(),
+        ),
+    ] {
+        query = query.filter(column.is_null().or(column.not_in_subquery(hidden)));
     }
-    Ok(query)
+    query
 }
 
 /// 列出视频的基本信息，支持根据视频来源筛选、名称查找和分页
@@ -173,7 +192,7 @@ pub async fn get_videos(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, params.created_from, params.created_to);
-    query = apply_hidden_submission_filter(query, &db).await?;
+    query = apply_source_visibility(query);
     let total_count = query.clone().count(&db).await?;
     Ok(ApiResponse::ok(VideosResponse {
         videos: query
@@ -591,7 +610,7 @@ pub async fn reset_filtered_video_status(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, request.created_from, request.created_to);
-    query = apply_hidden_submission_filter(query, &db).await?;
+    query = apply_source_visibility(query);
     let all_videos = query.into_partial_model::<SimpleVideoInfo>().all(&db).await?;
     let all_pages = page::Entity::find()
         .filter(page::Column::VideoId.is_in(all_videos.iter().map(|v| v.id)))
@@ -743,7 +762,7 @@ pub async fn update_filtered_video_status(
         query = query.filter(validation_filter.to_video_query());
     }
     query = apply_created_at_filter(query, request.created_from, request.created_to);
-    query = apply_hidden_submission_filter(query, &db).await?;
+    query = apply_source_visibility(query);
     let mut all_videos = query.into_partial_model::<SimpleVideoInfo>().all(&db).await?;
     let mut all_pages = page::Entity::find()
         .filter(page::Column::VideoId.is_in(all_videos.iter().map(|v| v.id)))
@@ -1083,7 +1102,11 @@ mod tests {
         download_status: u32,
     ) -> Result<()> {
         let mut model = video::Model {
-            bvid: format!("BVhidden{id}"),
+            bvid: if id >= 6 {
+                "BVhidden1".into()
+            } else {
+                format!("BVhidden{id}")
+            },
             upper_id: 100,
             upper_name: "same-upper".to_string(),
             name: format!("video-{id}"),
@@ -1131,7 +1154,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn hidden_submission_is_excluded_from_video_lists_counts_and_batch_operations() -> Result<()> {
+    async fn hidden_sources_are_excluded_from_video_lists_counts_and_batch_operations() -> Result<()> {
         let db = Database::connect("sqlite::memory:").await?;
         Migrator::up(&db, None).await?;
         for (id, name, hidden) in [(1, "visible", false), (2, "hidden", true)] {
@@ -1152,11 +1175,45 @@ mod tests {
             .insert(&db)
             .await?;
         }
+        // The same numeric source id and BV id can occur in each independent source namespace.
+        collection::ActiveModel {
+            id: Set(2),
+            s_id: Set(73),
+            m_id: Set(100),
+            name: Set("hidden-collection".into()),
+            r#type: Set(2),
+            path: Set("/test/collection".into()),
+            hidden: Set(true),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
+        favorite::ActiveModel {
+            id: Set(2),
+            f_id: Set(73),
+            name: Set("hidden-favorite".into()),
+            path: Set("/test/favorite".into()),
+            hidden: Set(true),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
+        watch_later::ActiveModel {
+            id: Set(2),
+            path: Set("/test/later".into()),
+            hidden: Set(true),
+            ..Default::default()
+        }
+        .insert(&db)
+        .await?;
         insert_hidden_visibility_video(&db, 1, 1, "submission", 0).await?;
         insert_hidden_visibility_video(&db, 2, 2, "submission", 0).await?;
         insert_hidden_visibility_video(&db, 3, 1, "favorite", 0).await?;
         insert_hidden_visibility_video(&db, 4, 1, "collection", 0).await?;
         insert_hidden_visibility_video(&db, 5, 1, "watch_later", 0).await?;
+        insert_hidden_visibility_video(&db, 6, 2, "collection", 0).await?;
+        insert_hidden_visibility_video(&db, 7, 2, "favorite", 0).await?;
+        insert_hidden_visibility_video(&db, 8, 2, "watch_later", 0).await?;
 
         let json = video_list_json(&db, unfiltered_videos_request()).await?;
         assert_eq!(json["data"]["total_count"], 4);
@@ -1168,6 +1225,17 @@ mod tests {
             .collect::<HashSet<_>>();
         assert_eq!(ids, HashSet::from([1, 3, 4, 5]));
 
+        let mut matching_bv = unfiltered_videos_request();
+        matching_bv.query = Some("BVhidden1".into());
+        let json = video_list_json(&db, matching_bv).await?;
+        assert_eq!(json["data"]["total_count"], 1);
+        assert_eq!(json["data"]["videos"][0]["id"], 1);
+        let mut selected_collection = unfiltered_videos_request();
+        selected_collection.collection = Some(2);
+        assert_eq!(
+            video_list_json(&db, selected_collection).await?["data"]["total_count"],
+            0
+        );
         let mut hidden_only = unfiltered_videos_request();
         hidden_only.submission = Some(2);
         let json = video_list_json(&db, hidden_only).await?;
@@ -1198,16 +1266,16 @@ mod tests {
         .into_response();
         let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
         assert_eq!(json["data"]["updated_videos_count"], 4);
-        assert_eq!(video::Entity::find_by_id(2).one(&db).await?.unwrap().download_status, 0);
-
-        // 人为把隐藏视频也设为失败；批量重置仍必须跳过它。
-        let mut hidden_video = video::Entity::find_by_id(2)
-            .one(&db)
-            .await?
-            .unwrap()
-            .into_active_model();
-        hidden_video.download_status = Set(1);
-        hidden_video.update(&db).await?;
+        for id in [2, 6, 7, 8] {
+            let mut hidden_video = video::Entity::find_by_id(id)
+                .one(&db)
+                .await?
+                .unwrap()
+                .into_active_model();
+            assert_eq!(hidden_video.download_status.as_ref(), &0);
+            hidden_video.download_status = Set(1);
+            hidden_video.update(&db).await?;
+        }
         let response = reset_filtered_video_status(
             Extension(db.clone()),
             Json(ResetFilteredVideoStatusRequest {
@@ -1228,7 +1296,16 @@ mod tests {
         .into_response();
         let json: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), 8192).await?)?;
         assert_eq!(json["data"]["resetted_videos_count"], 4);
-        assert_eq!(video::Entity::find_by_id(2).one(&db).await?.unwrap().download_status, 1);
+        for id in [2, 6, 7, 8] {
+            assert_eq!(
+                video::Entity::find_by_id(id).one(&db).await?.unwrap().download_status,
+                1
+            );
+        }
+        let collections = scan_sources_for_selection(&db, None, Some(&[2]))
+            .await
+            .unwrap_or_else(|_| panic!("hidden collections must remain scannable"));
+        assert_eq!(names_of(&collections), vec!["合集「hidden-collection」".to_string()]);
 
         // 后台删除检测仍能显式选中隐藏投稿源。
         let scan_sources = scan_sources_for_selection(&db, Some(&[2]), None)

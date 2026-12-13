@@ -19,6 +19,8 @@ pub struct Model {
     pub rule: Option<Rule>,
     pub filter_option: Option<Json>,
     pub enabled: bool,
+    /// 仅控制视频页的显示和批量操作范围，不改变后台同步和下载。
+    pub hidden: bool,
     pub save_options: Option<SaveOptions>,
 }
 

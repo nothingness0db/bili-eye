@@ -13,8 +13,11 @@ pub struct VideoSourcesResponse {
     pub collection: Vec<VideoSource>,
     pub favorite: Vec<VideoSource>,
     pub submission: Vec<VideoSource>,
-    pub hidden_submission: Vec<VideoSource>,
     pub watch_later: Vec<VideoSource>,
+    pub hidden_collection: Vec<VideoSource>,
+    pub hidden_favorite: Vec<VideoSource>,
+    pub hidden_submission: Vec<VideoSource>,
+    pub hidden_watch_later: Vec<VideoSource>,
 }
 
 #[derive(Serialize)]

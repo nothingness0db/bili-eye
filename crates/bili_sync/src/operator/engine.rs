@@ -1457,7 +1457,6 @@ pub async fn create_favorite_folder(
             .unwrap_or(990_100_001);
         let now = Utc::now().naive_utc();
         favorite::ActiveModel {
-            id: Default::default(),
             f_id: Set(next_id),
             name: Set(name.trim().to_string()),
             path: Set(format!("__bili_eye_demo__/favorite/{next_id}")),
@@ -1467,6 +1466,7 @@ pub async fn create_favorite_folder(
             filter_option: Set(None),
             enabled: Set(false),
             save_options: Set(None),
+            ..Default::default()
         }
         .insert(db)
         .await?;

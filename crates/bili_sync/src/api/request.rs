@@ -170,7 +170,7 @@ pub struct InsertSubmissionRequest {
 }
 
 #[derive(Deserialize)]
-pub struct UpdateSubmissionHiddenRequest {
+pub struct UpdateVideoSourceHiddenRequest {
     pub hidden: bool,
 }
 

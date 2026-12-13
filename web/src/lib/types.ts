@@ -22,15 +22,16 @@ export interface VideoSource {
 	name: string;
 }
 
-export interface VideoSourcesResponse {
-	collection: VideoSource[];
-	favorite: VideoSource[];
-	submission: VideoSource[];
-	hidden_submission: VideoSource[];
-	watch_later: VideoSource[];
-}
+export type VideoSourceType = 'collection' | 'favorite' | 'submission' | 'watch_later';
 
-export interface UpdateSubmissionHiddenRequest {
+export type VideoSourcesResponse = Record<
+	VideoSourceType | `hidden_${VideoSourceType}`,
+	VideoSource[]
+>;
+
+export interface VideoSourceOption extends VideoSource {
+	type: VideoSourceType;
+	title: string;
 	hidden: boolean;
 }
 

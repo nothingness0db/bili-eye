@@ -6,7 +6,6 @@
 	import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw';
 	import SquarePenIcon from '@lucide/svelte/icons/square-pen';
 	import SearchCheckIcon from '@lucide/svelte/icons/search-check';
-	import EyeOffIcon from '@lucide/svelte/icons/eye-off';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
@@ -18,7 +17,7 @@
 		VideosResponse,
 		VideoSourcesResponse,
 		ApiError,
-		VideoSource,
+		VideoSourceOption,
 		UpdateFilteredVideoStatusRequest,
 		VideoInfo,
 		AutoDeleteScanPolicy,
@@ -47,7 +46,7 @@
 		type ValidationFilterValue
 	} from '$lib/stores/filter';
 	import { toast } from 'svelte-sonner';
-	import DropdownFilter, { type Filter } from '$lib/components/dropdown-filter.svelte';
+	import DropdownFilter from '$lib/components/dropdown-filter.svelte';
 	import SearchBar from '$lib/components/search-bar.svelte';
 	import FilteredStatusEditor from '$lib/components/filtered-status-editor.svelte';
 	import StatusFilter from '$lib/components/status-filter.svelte';
@@ -82,7 +81,8 @@
 	let scanDeletedDialogOpen = false;
 	let scanningDeleted = false;
 	let selectedSubmissionIds: number[] = [];
-	let hidingSubmission = false;
+	let changingVisibility: VideoSourceOption | null = null;
+	let sourceSection: 'visible' | 'hidden' | null = null;
 	$: submissionSources = [
 		...(videoSources?.submission ?? []),
 		...(videoSources?.hidden_submission ?? [])
@@ -91,16 +91,14 @@
 		submissionSources.length > 0 &&
 		submissionSources.every((source) => selectedSubmissionIds.includes(source.id));
 	$: someSubmissionsSelected = selectedSubmissionIds.length > 0 && !allSubmissionsSelected;
-	$: visibleSourceCount = videoSources
-		? Object.values(VIDEO_SOURCES).reduce(
-				(total, source) =>
-					total +
-					((videoSources?.[source.type as keyof VideoSourcesResponse] as VideoSource[] | undefined)
-						?.length ?? 0),
-				0
-			)
-		: 0;
-	$: hiddenSourceCount = videoSources?.hidden_submission.length ?? 0;
+	$: sourceOptions = buildSourceOptions(videoSources);
+	$: hiddenSourceCount = sourceOptions.filter((source) => source.hidden).length;
+	$: visibleSourceCount = sourceOptions.length - hiddenSourceCount;
+	$: selectedSource = sourceOptions.find(
+		(source) =>
+			source.type === $appStateStore.videoSource?.type &&
+			source.id === Number($appStateStore.videoSource?.id)
+	);
 
 	function selectAllSubmissions(checked: boolean) {
 		selectedSubmissionIds = checked ? submissionSources.map((source) => source.id) : [];
@@ -230,15 +228,21 @@
 	let videoSources: VideoSourcesResponse | null = null;
 	let videoSourcesError: string | null = null;
 	let loadingVideoSources = false;
-	let filters: Record<string, Filter> | null = null;
-	let hiddenSourceValues: Record<string, string> = {};
-	let sourceMap: SvelteMap<string, { type: string; name: string }> = new SvelteMap();
-	$: selectedSubmissionSource =
-		$appStateStore.videoSource?.type === 'submission'
-			? (videoSources?.submission.find(
-					(source) => source.id === Number($appStateStore.videoSource?.id)
-				) ?? null)
-			: null;
+	const sourceMap = new SvelteMap<string, VideoSourceOption>();
+
+	function buildSourceOptions(sources: VideoSourcesResponse | null) {
+		const options: VideoSourceOption[] = [];
+		if (!sources) return options;
+		for (const { type, title } of Object.values(VIDEO_SOURCES)) {
+			for (const hidden of [false, true]) {
+				const items = hidden ? sources[`hidden_${type}`] : sources[type];
+				for (const item of items ?? []) {
+					options.push({ ...item, type, title, hidden });
+				}
+			}
+		}
+		return options;
+	}
 
 	function getApiParams(searchParams: URLSearchParams) {
 		let videoSource = null;
@@ -359,51 +363,52 @@
 		);
 	}
 
-	async function hideSelectedSubmission() {
-		if (!selectedSubmissionSource || hidingSubmission) return;
-		const source = selectedSubmissionSource;
-		hidingSubmission = true;
+	async function selectSource(source: VideoSourceOption | null) {
+		const videoSource = source ? { type: source.type, id: String(source.id) } : null;
+		await goto(`/${ToQuery({ ...$appStateStore, currentPage: 0, videoSource })}`);
+	}
+
+	async function toggleSourceVisibility(source: VideoSourceOption) {
+		if (changingVisibility || !videoSources) return;
+		const { type, id, name } = source;
+		const hidden = !source.hidden;
+		changingVisibility = source;
 		try {
-			await api.setSubmissionHidden(source.id, { hidden: true });
-			await loadVideoSources();
-			setAll(
-				$appStateStore.query,
-				0,
-				null,
-				$appStateStore.statusFilter,
-				$appStateStore.validationFilter,
-				$appStateStore.createdFrom,
-				$appStateStore.createdTo
-			);
-			toast.success('已永久隐藏', {
-				description: `用户投稿「${source.name}」已从视频页来源和视频列表中隐藏`
+			await api.setVideoSourceHidden(type, id, hidden);
+			if (!mounted) return;
+			// 写入成功后立即更新来源分组，不依赖后续列表刷新成功。
+			const hiddenKey = `hidden_${type}` as const;
+			const from = hidden ? type : hiddenKey;
+			const to = hidden ? hiddenKey : type;
+			videoSources = {
+				...videoSources,
+				[from]: videoSources[from].filter((item) => item.id !== id),
+				[to]: [...(videoSources[to] ?? []), { id, name }]
+			};
+			toast.success(hidden ? '已从视频页隐藏' : '已恢复显示', {
+				description: `${source.title}「${name}」`
 			});
-			goto(`/${ToQuery($appStateStore)}`);
+			// 以响应时的筛选为准，避免清除用户刚切换的其他来源。
+			const state = $appStateStore;
+			const selected = state.videoSource;
+			const matches = selected?.type === type && Number(selected.id) === id;
+			if (hidden && (matches || (!selected && state.currentPage > 0))) {
+				const next = { ...state, videoSource: null, currentPage: 0 };
+				try {
+					await goto(`/${ToQuery(next)}`, { replaceState: true, keepFocus: true });
+				} catch {
+					// 导航失败时保留当前筛选并刷新，不能把已成功的隐藏误报为失败。
+					if (mounted) await reloadVideos();
+				}
+			} else {
+				await reloadVideos();
+			}
 		} catch (error) {
-			console.error('隐藏投稿失败：', error);
-			toast.error('隐藏失败', {
+			toast.error(hidden ? '隐藏失败' : '恢复失败', {
 				description: (error as ApiError).message
 			});
 		} finally {
-			hidingSubmission = false;
-		}
-	}
-
-	async function restoreSubmission(type: string, id: string) {
-		if (type !== 'submission') return;
-		const sourceId = Number(id);
-		const source = videoSources?.hidden_submission.find((item) => item.id === sourceId);
-		try {
-			await api.setSubmissionHidden(sourceId, { hidden: false });
-			await loadVideoSources();
-			toast.success('已恢复', {
-				description: source ? `用户投稿「${source.name}」已恢复显示` : '用户投稿已恢复显示'
-			});
-		} catch (error) {
-			console.error('恢复投稿失败：', error);
-			toast.error('恢复失败', {
-				description: (error as ApiError).message
-			});
+			changingVisibility = null;
 		}
 	}
 
@@ -539,22 +544,18 @@
 	}
 
 	// 获取筛选条件的显示数组
-	function getFilterDescriptionParts(sources: VideoSourcesResponse | null): string[] {
+	function getFilterDescriptionParts(source?: VideoSourceOption): string[] {
 		const state = $appStateStore;
 		const parts: string[] = [];
 		if (state.query.trim()) {
 			parts.push(`搜索词："${state.query}"`);
 		}
 		if (state.videoSource) {
-			const sourceType = state.videoSource.type;
-			const sourceId = parseInt(state.videoSource.id);
-			const sourceConfig = Object.values(VIDEO_SOURCES).find((s) => s.type === sourceType);
-			if (sourceConfig) {
-				const sourceList = sources?.[sourceType as keyof VideoSourcesResponse] as
-					VideoSource[] | undefined;
-				const source = sourceList?.find((s) => s.id === sourceId);
-				parts.push(`${sourceConfig.title}：${source?.name || `ID ${sourceId}`}`);
-			}
+			parts.push(
+				source
+					? `${source.title}：${source.name}${source.hidden ? '（已隐藏）' : ''}`
+					: `来源：${state.videoSource.type} #${state.videoSource.id}`
+			);
 		}
 		if (state.statusFilter) {
 			const statusLabels = {
@@ -586,46 +587,11 @@
 		handleSearchParamsChange($page.url.searchParams);
 	}
 
-	$: if (videoSources) {
-		filters = Object.fromEntries(
-			Object.values(VIDEO_SOURCES).map((source) => {
-				const sourceList =
-					source.type === 'submission'
-						? videoSources!.submission
-						: (videoSources![source.type as keyof VideoSourcesResponse] as VideoSource[]);
-				return [
-					source.type,
-					{
-						name: source.title,
-						icon: source.icon,
-						values: Object.fromEntries(sourceList.map((item) => [item.id, item.name]))
-					}
-				];
-			})
-		);
-		hiddenSourceValues = Object.fromEntries(
-			videoSources.hidden_submission.map((item) => [item.id, item.name])
-		);
+	$: {
 		sourceMap.clear();
-		for (const source of Object.values(VIDEO_SOURCES)) {
-			const sourceList = videoSources[source.type as keyof VideoSourcesResponse] as VideoSource[];
-			for (const item of sourceList) {
-				sourceMap.set(`${source.type}:${item.id}`, {
-					type: source.type,
-					name: item.name
-				});
-			}
+		for (const item of sourceOptions) {
+			sourceMap.set(`${item.type}:${item.id}`, item);
 		}
-		for (const item of videoSources.hidden_submission) {
-			sourceMap.set(`submission:${item.id}`, {
-				type: 'submission',
-				name: item.name
-			});
-		}
-	} else {
-		filters = null;
-		hiddenSourceValues = {};
-		sourceMap.clear();
 	}
 
 	onMount(() => {
@@ -646,7 +612,7 @@
 
 	$: totalPages = videosData ? Math.ceil(videosData.total_count / pageSize) : 0;
 	$: hasFilters = hasActiveFilters($appStateStore);
-	$: filterDescriptionParts = $appStateStore && getFilterDescriptionParts(videoSources);
+	$: filterDescriptionParts = $appStateStore && getFilterDescriptionParts(selectedSource);
 </script>
 
 <svelte:head>
@@ -665,8 +631,15 @@
 					<dt>可见来源</dt>
 					<dd>{visibleSourceCount}</dd>
 				</div>
-				<div class="video-summary__item">
-					<dt>已隐藏 UP</dt>
+				<div class="video-summary__item relative">
+					<dt>
+						<button
+							type="button"
+							class="underline underline-offset-4 after:absolute after:inset-0"
+							onclick={() => (sourceSection = 'hidden')}
+							aria-label="管理已隐藏来源">已隐藏来源</button
+						>
+					</dt>
 					<dd>{hiddenSourceCount}</dd>
 				</div>
 			</dl>
@@ -776,55 +749,23 @@
 				/>
 			</div>
 			<!-- 视频源筛选 -->
-			<div class="video-filter-field">
+			<div class="video-filter-field video-filter-field--source">
 				<span class="text-muted-foreground text-xs">来源:</span>
 				<DropdownFilter
-					{filters}
-					hiddenValues={hiddenSourceValues}
-					selectedLabel={$appStateStore.videoSource}
-					onSelect={(type, id) => {
-						setAll(
-							'',
-							0,
-							{ type, id },
-							$appStateStore.statusFilter,
-							$appStateStore.validationFilter,
-							$appStateStore.createdFrom,
-							$appStateStore.createdTo
-						);
-						goto(`/${ToQuery($appStateStore)}`);
-					}}
-					onRemove={() => {
-						setAll(
-							'',
-							0,
-							null,
-							$appStateStore.statusFilter,
-							$appStateStore.validationFilter,
-							$appStateStore.createdFrom,
-							$appStateStore.createdTo
-						);
-						goto(`/${ToQuery($appStateStore)}`);
-					}}
-					onRestore={restoreSubmission}
+					sources={sourceOptions}
+					selection={$appStateStore.videoSource}
+					selected={selectedSource}
+					bind:section={sourceSection}
+					busy={changingVisibility}
+					disabled={!videoSources}
+					onSelect={selectSource}
+					onToggle={toggleSourceVisibility}
 				/>
-				{#if selectedSubmissionSource}
-					<Button
-						size="sm"
-						variant="outline"
-						class="hover:bg-destructive/10 hover:text-destructive h-7 cursor-pointer text-xs"
-						onclick={hideSelectedSubmission}
-						disabled={hidingSubmission}
-					>
-						<EyeOffIcon class="mr-1 size-3" />
-						{hidingSubmission ? '隐藏中…' : '永久隐藏'}
-					</Button>
-				{/if}
 			</div>
 		</div>
 	</div>
 
-	{#if videosData}
+	{#if videosData && !selectedSource?.hidden}
 		<div class="video-command-bar__actions">
 			<div class="video-command-bar__result">
 				<div class=" text-sm font-medium">
@@ -844,7 +785,7 @@
 						disabled={updatingAll || loading}
 					>
 						<SquarePenIcon class="mr-1.5 h-3 w-3" />
-						{hasFilters ? '编辑筛选' : '编辑全部'}
+						{hasFilters ? '编辑筛选' : '编辑可见视频'}
 					</Button>
 					<Button
 						size="sm"
@@ -856,7 +797,7 @@
 						<RotateCcwIcon
 							class="mr-1.5 h-3 w-3 {resettingAll ? 'motion-safe:animate-spin' : ''}"
 						/>
-						{hasFilters ? '重置筛选' : '重置全部'}
+						{hasFilters ? '重置筛选' : '重置可见视频'}
 					</Button>
 					<Button
 						size="sm"
@@ -900,6 +841,20 @@
 				<h2>视频加载失败</h2>
 				<p>{videosError}</p>
 				<Button size="sm" variant="outline" onclick={reloadVideos}>重新加载</Button>
+			</div>
+		</div>
+	{:else if selectedSource?.hidden}
+		<div class="video-state-panel">
+			<div class="video-state-panel__body">
+				<h2>此来源已隐藏</h2>
+				<p class="break-all">{selectedSource.title}「{selectedSource.name}」不会出现在视频页。</p>
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={!!changingVisibility}
+					onclick={() => selectedSource && toggleSourceVisibility(selectedSource)}>恢复显示</Button
+				>
+				<Button size="sm" variant="ghost" onclick={() => selectSource(null)}>清除来源筛选</Button>
 			</div>
 		</div>
 	{:else if videosData?.videos.length}
@@ -947,7 +902,7 @@
 <AlertDialog.Root bind:open={resetAllDialogOpen}>
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>{hasFilters ? '重置筛选视频' : '重置全部视频'}</AlertDialog.Title>
+			<AlertDialog.Title>{hasFilters ? '重置筛选视频' : '重置全部可见视频'}</AlertDialog.Title>
 			<AlertDialog.Description>
 				{#if hasFilters}
 					确定要重置<strong>符合以下筛选条件</strong>的视频的下载状态吗？<br />
@@ -957,7 +912,7 @@
 						{/each}
 					</div>
 				{:else}
-					确定要重置<strong>全部视频</strong>的下载状态吗？<br />
+					确定要重置<strong>全部可见视频</strong>的下载状态吗？<br />
 				{/if}
 				此操作会将所有的失败状态重置为未开始，<span class="text-destructive font-medium"
 					>无法撤销</span

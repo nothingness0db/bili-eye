@@ -19,7 +19,7 @@ use crate::adapter::{_ActiveModel, VideoSource as _, VideoSourceEnum};
 use crate::api::error::InnerApiError;
 use crate::api::request::{
     DefaultPathRequest, FullSyncVideoSourceRequest, InsertCollectionRequest, InsertCollectionsRequest,
-    InsertFavoriteRequest, InsertSubmissionRequest, ScanUpperCollectionsRequest, UpdateSubmissionHiddenRequest,
+    InsertFavoriteRequest, InsertSubmissionRequest, ScanUpperCollectionsRequest, UpdateVideoSourceHiddenRequest,
     UpdateVideoSourceRequest,
 };
 use crate::api::response::{
@@ -52,73 +52,110 @@ pub(super) fn router() -> Router {
         .route("/video-sources/collections/batch", post(insert_collections))
         .route("/video-sources/collections/scan", post(scan_upper_collections))
         .route("/video-sources/submissions", post(insert_submission))
-        .route("/video-sources/submissions/{id}/hidden", put(update_submission_hidden))
+        .route("/video-sources/{type}/{id}/hidden", put(update_video_source_hidden))
 }
 
-/// 列出所有视频来源
+/// 视频页只返回实际已配置的来源。未配置的「稍后再看」占位符仅用于 /details 的配置表单。
 pub async fn get_video_sources(
     Extension(db): Extension<DatabaseConnection>,
 ) -> Result<ApiResponse<VideoSourcesResponse>, ApiError> {
-    let (collection, favorite, submission, hidden_submission, mut watch_later) = tokio::try_join!(
+    let (collections, favorites, submissions, later) = tokio::try_join!(
         collection::Entity::find()
             .select_only()
-            .columns([collection::Column::Id, collection::Column::Name])
-            .into_model::<VideoSource>()
+            .columns([
+                collection::Column::Id,
+                collection::Column::Name,
+                collection::Column::Hidden
+            ])
+            .into_tuple::<(i32, String, bool)>()
             .all(&db),
         favorite::Entity::find()
             .select_only()
-            .columns([favorite::Column::Id, favorite::Column::Name])
-            .into_model::<VideoSource>()
+            .columns([favorite::Column::Id, favorite::Column::Name, favorite::Column::Hidden])
+            .into_tuple::<(i32, String, bool)>()
             .all(&db),
         submission::Entity::find()
             .select_only()
-            .column(submission::Column::Id)
-            .column_as(submission::Column::UpperName, "name")
-            .filter(submission::Column::Hidden.eq(false))
-            .into_model::<VideoSource>()
-            .all(&db),
-        submission::Entity::find()
-            .select_only()
-            .column(submission::Column::Id)
-            .column_as(submission::Column::UpperName, "name")
-            .filter(submission::Column::Hidden.eq(true))
-            .into_model::<VideoSource>()
+            .columns([
+                submission::Column::Id,
+                submission::Column::UpperName,
+                submission::Column::Hidden
+            ])
+            .into_tuple::<(i32, String, bool)>()
             .all(&db),
         watch_later::Entity::find()
             .select_only()
             .column(watch_later::Column::Id)
             .column_as(Expr::value("稍后再看"), "name")
-            .into_model::<VideoSource>()
+            .column(watch_later::Column::Hidden)
+            .into_tuple::<(i32, String, bool)>()
             .all(&db)
     )?;
-    // watch_later 是一个特殊的视频来源，如果不存在则添加一个默认项
-    if watch_later.is_empty() {
-        watch_later.push(VideoSource {
-            id: 1,
-            name: "稍后再看".to_string(),
-        });
-    }
+    let (collection, hidden_collection) = split_visibility(collections);
+    let (favorite, hidden_favorite) = split_visibility(favorites);
+    let (submission, hidden_submission) = split_visibility(submissions);
+    let (watch_later, hidden_watch_later) = split_visibility(later);
     Ok(ApiResponse::ok(VideoSourcesResponse {
         collection,
         favorite,
         submission,
-        hidden_submission,
         watch_later,
+        hidden_collection,
+        hidden_favorite,
+        hidden_submission,
+        hidden_watch_later,
     }))
 }
 
-/// 设置单个投稿源是否仅在视频页隐藏；不影响该来源的后台同步与下载。
-pub async fn update_submission_hidden(
-    Path(id): Path<i32>,
+fn split_visibility(rows: Vec<(i32, String, bool)>) -> (Vec<VideoSource>, Vec<VideoSource>) {
+    let (mut visible, mut hidden) = (Vec::new(), Vec::new());
+    for (id, name, is_hidden) in rows {
+        let target = if is_hidden { &mut hidden } else { &mut visible };
+        target.push(VideoSource { id, name });
+    }
+    (visible, hidden)
+}
+
+/// 只更新所选来源的显示标记，不触碰来源开关、同步游标或视频状态。
+pub async fn update_video_source_hidden(
+    Path((source_type, id)): Path<(String, i32)>,
     Extension(db): Extension<DatabaseConnection>,
-    Json(request): Json<UpdateSubmissionHiddenRequest>,
+    Json(request): Json<UpdateVideoSourceHiddenRequest>,
 ) -> Result<ApiResponse<bool>, ApiError> {
-    let Some(model) = submission::Entity::find_by_id(id).one(&db).await? else {
-        return Err(InnerApiError::NotFound(id).into());
+    let updated = match source_type.as_str() {
+        "collections" => {
+            collection::Entity::update_many()
+                .filter(collection::Column::Id.eq(id))
+                .col_expr(collection::Column::Hidden, Expr::value(request.hidden))
+                .exec(&db)
+                .await?
+        }
+        "favorites" => {
+            favorite::Entity::update_many()
+                .filter(favorite::Column::Id.eq(id))
+                .col_expr(favorite::Column::Hidden, Expr::value(request.hidden))
+                .exec(&db)
+                .await?
+        }
+        "submissions" => {
+            submission::Entity::update_many()
+                .filter(submission::Column::Id.eq(id))
+                .col_expr(submission::Column::Hidden, Expr::value(request.hidden))
+                .exec(&db)
+                .await?
+        }
+        "watch_later" => {
+            watch_later::Entity::update_many()
+                .filter(watch_later::Column::Id.eq(id))
+                .col_expr(watch_later::Column::Hidden, Expr::value(request.hidden))
+                .exec(&db)
+                .await?
+        }
+        _ => return Err(InnerApiError::BadRequest("Invalid video source type".to_string()).into()),
     };
-    let mut active_model: submission::ActiveModel = model.into();
-    active_model.hidden = Set(request.hidden);
-    active_model.update(&db).await?;
+    if updated.rows_affected == 0 {
+        return Err(InnerApiError::NotFound(id).into());
+    }
     Ok(ApiResponse::ok(request.hidden))
 }
 
@@ -806,6 +843,15 @@ mod tests {
 
     use super::*;
 
+    fn rollback_steps(target: &str) -> u32 {
+        Migrator::migrations()
+            .iter()
+            .rev()
+            .position(|m| m.name() == target)
+            .unwrap() as u32
+            + 1
+    }
+
     fn submission_fixture(id: i32, name: &str) -> submission::ActiveModel {
         submission::ActiveModel {
             id: Set(id),
@@ -842,17 +888,17 @@ mod tests {
         assert_eq!(json["data"]["submission"].as_array().unwrap().len(), 2);
         assert_eq!(json["data"]["hidden_submission"].as_array().unwrap().len(), 0);
 
-        update_submission_hidden(
-            Path(2),
+        update_video_source_hidden(
+            Path(("submissions".to_string(), 2)),
             Extension(db.clone()),
-            Json(UpdateSubmissionHiddenRequest { hidden: true }),
+            Json(UpdateVideoSourceHiddenRequest { hidden: true }),
         )
         .await
         .unwrap_or_else(|_| panic!("hiding a submission should succeed"));
-        let invalid = update_submission_hidden(
-            Path(999),
+        let invalid = update_video_source_hidden(
+            Path(("submissions".to_string(), 999)),
             Extension(db.clone()),
-            Json(UpdateSubmissionHiddenRequest { hidden: true }),
+            Json(UpdateVideoSourceHiddenRequest { hidden: true }),
         )
         .await
         .err()
@@ -872,8 +918,8 @@ mod tests {
         assert_eq!(json["data"]["hidden_submission"][0]["id"], 2);
 
         // 回滚新保存配置、模型服务、Operator 与隐藏标记迁移，投稿来源本体保留；重新升级后默认恢复可见。
-        Migrator::down(&db, Some(4)).await?;
-        Migrator::up(&db, Some(4)).await?;
+        Migrator::down(&db, Some(rollback_steps("m20261205_000001_add_submission_hidden"))).await?;
+        Migrator::up(&db, None).await?;
         assert_eq!(submission::Entity::find().count(&db).await?, 2);
         assert!(!submission::Entity::find_by_id(2).one(&db).await?.unwrap().hidden);
         db.close().await?;
@@ -881,12 +927,7 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn save_options_persist_for_all_sources_and_reenable_resets_only_affected_tasks() -> Result<()> {
-        let path = std::env::temp_dir().join(format!("bili-sync-save-options-{}.sqlite", uuid::Uuid::new_v4()));
-        let url = format!("sqlite:{}?mode=rwc", path.display());
-        let db = Database::connect(&url).await?;
-        Migrator::up(&db, None).await?;
+    async fn insert_source_fixtures(db: &DatabaseConnection) -> Result<()> {
         let now = chrono::Utc::now().naive_utc();
 
         favorite::ActiveModel {
@@ -900,8 +941,9 @@ mod tests {
             filter_option: Set(None),
             enabled: Set(true),
             save_options: Set(None),
+            ..Default::default()
         }
-        .insert(&db)
+        .insert(db)
         .await?;
         collection::ActiveModel {
             id: Set(1),
@@ -916,10 +958,11 @@ mod tests {
             filter_option: Set(None),
             enabled: Set(true),
             save_options: Set(None),
+            ..Default::default()
         }
-        .insert(&db)
+        .insert(db)
         .await?;
-        submission_fixture(1, "submission").insert(&db).await?;
+        submission_fixture(1, "submission").insert(db).await?;
         watch_later::ActiveModel {
             id: Set(1),
             path: Set("/test/watch-later".into()),
@@ -929,9 +972,106 @@ mod tests {
             filter_option: Set(None),
             enabled: Set(true),
             save_options: Set(None),
+            ..Default::default()
         }
-        .insert(&db)
+        .insert(db)
         .await?;
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn visibility_routes_preserve_source_settings_and_keep_hidden_sources_manageable() -> Result<()> {
+        use axum::body::{Body, to_bytes};
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        let app = router().layer(Extension(db.clone()));
+        let put_hidden = |key: &str, hidden: bool| {
+            Request::put(format!("/video-sources/{key}/1/hidden"))
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::json!({ "hidden": hidden }).to_string()))
+                .unwrap()
+        };
+        let list = |path: &'static str| {
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(Request::get(path).body(Body::empty())?).await?;
+                assert_eq!(response.status(), StatusCode::OK);
+                let json: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), 16384).await?)?;
+                Ok::<_, anyhow::Error>(json["data"].clone())
+            }
+        };
+
+        // A settings placeholder must neither leak into the picker nor become a real source on hide.
+        assert_eq!(list("/video-sources").await?["watch_later"], serde_json::json!([]));
+        assert_eq!(list("/video-sources/details").await?["watch_later"][0]["id"], 1);
+        assert_eq!(
+            app.clone().oneshot(put_hidden("watch_later", true)).await?.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(watch_later::Entity::find().count(&db).await?, 0);
+        assert_eq!(
+            app.clone().oneshot(put_hidden("unknown", true)).await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+
+        insert_source_fixtures(&db).await?;
+        let before = list("/video-sources/details").await?;
+        let types = [
+            ("collections", "collection"),
+            ("favorites", "favorite"),
+            ("submissions", "submission"),
+            ("watch_later", "watch_later"),
+        ];
+        for (path, key) in types {
+            for _ in 0..2 {
+                let response = app.clone().oneshot(put_hidden(path, true)).await?;
+                assert_eq!(response.status(), StatusCode::OK);
+                let sources = list("/video-sources").await?;
+                assert_eq!(sources[key], serde_json::json!([]));
+                assert_eq!(sources[format!("hidden_{key}")][0]["id"], 1);
+            }
+        }
+        assert_eq!(list("/video-sources/details").await?, before);
+        for (path, key) in types {
+            assert_eq!(
+                app.clone().oneshot(put_hidden(path, false)).await?.status(),
+                StatusCode::OK
+            );
+            let sources = list("/video-sources").await?;
+            assert_eq!(sources[key][0]["id"], 1);
+            assert_eq!(sources[format!("hidden_{key}")], serde_json::json!([]));
+        }
+
+        // Upgrade from the old schema with existing rows and an already-hidden submission.
+        for (path, _) in types {
+            assert_eq!(
+                app.clone().oneshot(put_hidden(path, true)).await?.status(),
+                StatusCode::OK
+            );
+        }
+        Migrator::down(&db, Some(rollback_steps("m20261214_000003_video_source_hidden"))).await?;
+        Migrator::up(&db, None).await?;
+        let sources = list("/video-sources").await?;
+        assert_eq!(sources["hidden_submission"][0]["id"], 1);
+        for key in ["collection", "favorite", "watch_later"] {
+            assert_eq!(sources[key][0]["id"], 1);
+        }
+        assert_eq!(list("/video-sources/details").await?, before);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn save_options_persist_for_all_sources_and_reenable_resets_only_affected_tasks() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("bili-sync-save-options-{}.sqlite", uuid::Uuid::new_v4()));
+        let url = format!("sqlite:{}?mode=rwc", path.display());
+        let db = Database::connect(&url).await?;
+        Migrator::up(&db, None).await?;
+        insert_source_fixtures(&db).await?;
+        let now = chrono::Utc::now().naive_utc();
 
         let all_disabled = SaveOptions {
             video_file: false,
@@ -1117,8 +1257,8 @@ mod tests {
         .insert(&db)
         .await?;
 
-        Migrator::down(&db, Some(1)).await?;
-        Migrator::up(&db, Some(1)).await?;
+        Migrator::down(&db, Some(rollback_steps("m20261210_000001_video_source_save_options"))).await?;
+        Migrator::up(&db, None).await?;
         let favorite = favorite::Entity::find_by_id(1).one(&db).await?.unwrap();
         assert_eq!(favorite.save_options, None);
         let video = video::Entity::find_by_id(1).one(&db).await?.unwrap();

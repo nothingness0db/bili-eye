@@ -142,7 +142,7 @@
 <Sheet bind:open>
 	<SheetContent side="right" class="flex w-full flex-col sm:max-w-3xl">
 		<SheetHeader class="px-6 pb-2">
-			<SheetTitle class="text-lg">{hasFilters ? '编辑筛选视频' : '编辑全部视频'}</SheetTitle>
+			<SheetTitle class="text-lg">{hasFilters ? '编辑筛选视频' : '编辑全部可见视频'}</SheetTitle>
 			<SheetDescription class="text-muted-foreground space-y-2 text-sm"
 				>批量编辑视频和分页的下载状态。可将任意子任务状态修改为“未开始”或“已完成”。<br />
 				{#if hasFilters}
@@ -153,7 +153,7 @@
 						{/each}
 					</div>
 				{:else}
-					正在编辑<strong>全部视频</strong>的下载状态。 <br />
+					正在编辑<strong>全部可见视频</strong>的下载状态。 <br />
 				{/if}
 				<div class="leading-relaxed text-orange-600">
 					⚠️ 仅当分页下载状态不是"已完成"时，程序才会尝试执行分页下载。

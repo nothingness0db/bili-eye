@@ -8,4 +8,4 @@ export const VIDEO_SOURCES = {
 	COLLECTION: { type: 'collection', title: '合集 / 列表', icon: FolderIcon },
 	SUBMISSION: { type: 'submission', title: '用户投稿', icon: UserIcon },
 	WATCH_LATER: { type: 'watch_later', title: '稍后再看', icon: ClockIcon }
-};
+} as const;
