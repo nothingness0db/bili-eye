@@ -15,8 +15,6 @@ pub struct Model {
     pub quota_summary: String,
     pub last_checked_at: Option<DateTime>,
     pub enabled: bool,
-    pub imported_from_eta: bool,
-    pub device_session_json: Option<Json>,
     pub created_at: DateTime,
     pub updated_at: DateTime,
 }

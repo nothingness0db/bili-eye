@@ -4,7 +4,7 @@
 
 Bili Eye Operator 是单 Agent 工作流，不包含多 Agent、群聊、war room 或远程 daemon。
 
-- 模型只接收对话、任务规则和受限只读工具的结构化结果，返回业务计划。
+- 模型接收对话、任务规则和受限只读结果，返回搜索请求、回答或操作计划。
 - Cookie、SESSDATA、bili_jct、原始 HTTP、SQL、Shell 和文件系统能力不会进入模型上下文。
 - B 站搜索、详情、播放地址、抽帧下载、收藏夹和写操作全部由 Rust 执行。
 - 收藏写只接受明确选择的 `folder_id` 与逐条 `bvid`，不提供整夹删除接口。
@@ -25,27 +25,11 @@ Bili Eye Operator 是单 Agent 工作流，不包含多 Agent、群聊、war roo
 403/412、JSON `-403`、`-352` 或 `v_voucher` 会使客户端进入 10 分钟冷却；当前运行标记为
 失败，后续请求直接拒绝，不会换凭据或重试。
 
-## Eta sidecar
+## 模型连接
 
-本机 Eta `0.5.1-rc.3` agentd 暴露 provider/session/ACP RPC，但没有可直接使用的 LLM chat
-RPC。可复现检查为：
+在快捷操作中添加兼容 Chat Completions 的服务。仅允许 HTTPS 或本机回环 HTTP。
 
-```text
-node probe-wire.mjs sub llm
-# snapshot.sections.models = []
-node probe-wire.mjs call llm status '{}'
-# error: unknown op: llm.status
-```
-
-完整 `ops` 列表包含 `providers.*`、`sessions.*`、`acp.*`，不含 `llm.chat`、
-`llm.complete` 或 `llm.prompt`。因此适配层不复制 Eta UI，也不另起远程 daemon，而是：
-
-1. 读取本机 `~/.eta/config.json` 的 provider、baseUrl、模型列表、headers 和 API key。
-2. 只在 Rust 进程内选择兼容 Chat Completions 的模型。
-3. 强制 sidecar URL 为 HTTPS 或 loopback HTTP。
-4. 未发现 provider 时把 `available=false` 和原因返回前端，发送入口明确禁用。
-
-可用环境变量覆盖：
+未选择数据库中的模型时，后端也支持以下环境变量：
 
 ```text
 BILI_EYE_OPERATOR_PROVIDER
@@ -54,7 +38,7 @@ BILI_EYE_OPERATOR_SIDECAR_URL
 BILI_EYE_OPERATOR_API_KEY
 ```
 
-离线演示使用显式 `BILI_EYE_OPERATOR_DEMO=1`，provider 名为 `eta-fixture`。该模式不会访问
+离线演示使用显式 `BILI_EYE_OPERATOR_DEMO=1`，provider 名为 `offline-fixture`。该模式不会访问
 模型服务，收藏写只记录 `simulated` 状态。
 
 ## 模型服务
@@ -62,31 +46,15 @@ BILI_EYE_OPERATOR_API_KEY
 页面页头提供当前模型选择器和“模型服务”Sheet。桌面 Sheet 宽 860px，移动端全屏，列表和
 向导内容只在 Sheet 内部滚动。
 
-- 推荐来源为“Eta Token Plan”。它来自外部 Eta gateway，不是 Bili Eye 自建网关；模型、
-  账号状态、配额和错误通过 Eta host 的 `llm` 资源实时同步。
-- Codex/Grok 订阅登录由 Eta gateway 的 `llm.loginStart/loginPoll` 管理。Bili Eye 只
-  透传 connector、设备码、登录状态和结果，不保存 Eta 上游账号 token。
-- 其他来源覆盖 DeepSeek、Moonshot China、Moonshot International、OpenRouter、Kimi
+- 支持的来源包括 DeepSeek、Moonshot China、Moonshot International、OpenRouter、Kimi
   for Coding、GLM Coding Plan CN/Global、Google AI Studio、OpenCode Zen，以及自定义
-  OpenAI-compatible；这些 API key 由 Bili Eye 独立加密保存，不与 Eta Token Plan 混用。
-- 来源状态包括正常、限流、登录失效、错误、已停用、未连接和等待登录。
+  OpenAI-compatible。
+- 来源状态包括正常、限流、密钥无效、错误和已停用。
 - 模型发现优先请求 `/models`，失败时允许手填模型 ID。连接测试只做最小目录请求。
 - API key 使用 AES-256-GCM 加密后存入 SQLite，密钥文件位于隔离配置目录
   `operator/model-secrets.key`；API 只返回 `••••` 加末四位掩码。
 - 会话和任务分别保存模型来源、模型 ID 与显示名；会话选择优先于全局默认模型。
 - 未发现可用模型时，快捷操作页禁用发送并自动打开模型服务列表。
-- 完整请求链路为：Bili Eye Operator → 受 token 保护的 Eta adapter/agentd → Eta host
-  会话/model 层 → 注册为 `llm` 的 provider → CPA `/v1` → 订阅或上游 API。
-- Bili Eye 不读取 `llm/config.yaml` 的动态 access key，也不读取 CPA 账号 token。该 key
-  由 Eta host 随机生成并只用于本机 gateway 内部链路；复制到 Bili Eye 会绕过 Eta 的
-  账号状态、配额、撤销和审计边界。
-- 当前 Eta host 通用 wire 暴露 `llm.refresh/loginStart/loginPoll/loginSubmit/
-  loginCancel/setEnabled/remove` 和 `llm` 状态快照；`model.stream` 是 agent peer
-  handler，未列入通用 wire 操作。生成通过受 token 保护的 OpenAI-compatible adapter
-  接入：设置 `BILI_EYE_OPERATOR_ETA_ADAPTER_URL` 与可选
-  `BILI_EYE_OPERATOR_ETA_ADAPTER_TOKEN`，adapter 必须调用 Eta 的 model.stream/会话层。
-- Eta host 不可达、CPA 未就绪或 adapter 未配置时，接口返回具体不可用原因，不伪造模型、
-  登录或生成成功。
 
 ## 持久化
 
@@ -101,6 +69,15 @@ BILI_EYE_OPERATOR_API_KEY
 长对话保留原始消息和压缩摘要；历史搜索同时查标题与消息正文。收藏变更快照在执行删除前
 写入 `operator_favorite_snapshot`。幂等键为
 `folder_id:bvid:action`，数据库还有同列唯一索引。
+
+## 搜索和来源
+
+模型可通过 `search` 指定公开关键词、账号或视频类型和页码。每条消息最多三轮，每轮一次搜索，
+每次请求 10 条。重复查询会停止，搜索失败直接结束当前运行。演示模式仅查询本地夹具。
+
+模型可读取标题、简介、标签、作者 UID、发布日期和封面地址。封面图片仅在界面展示。
+对话右栏和移动端结果面板按 BV 号合并检索记录，提供原视频及作者主页链接。
+检索命中不代表已确认视频内容或人物观点。
 
 ## 只读数据工具
 
@@ -132,12 +109,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo/start-demo.ps1 
 - [桌面三栏](./assets/operator-workbench-desktop.png)
 - [移动端对话](./assets/operator-workbench-mobile.png)
 - [移动端结果 Sheet](./assets/operator-workbench-mobile-results.png)
-- [全局快捷输入](./assets/operator-quick-input.png)
 - [1280×800 工作台](./assets/operator-workbench-1280x800.png)
 - [1500×900 工作台](./assets/operator-workbench-1500x900.png)
 - [1280×800 @125% 工作台](./assets/operator-workbench-125-percent.png)
 - [1440×900 模型服务](./assets/operator-model-services-1440x900.png)
-- [Eta Gateway 状态与账号](./assets/operator-eta-gateway-detail.png)
 - [模型服务暗色](./assets/operator-model-services-dark.png)
 - [添加来源第 1 步](./assets/operator-model-add-step-1.png)
 - [添加来源第 2 步](./assets/operator-model-add-step-2.png)

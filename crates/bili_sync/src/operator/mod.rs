@@ -9,7 +9,7 @@ use std::sync::Arc;
 use axum::extract::{Path, Query};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post, put};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
@@ -24,10 +24,9 @@ use crate::operator::engine::{
     SelectCandidatesRequest, SendMessageRequest,
 };
 use crate::operator::model_services::{
-    AddSourceModelsRequest, CreateSourceRequest, DiscoverRequest, DiscoverResponse, EtaConnectionEnabledRequest,
-    EtaConnectionRequest, EtaGatewayView, EtaLoginPollRequest, EtaLoginStartRequest, EtaLoginSubmitRequest,
-    EtaLoginView, ModelCatalogView, ModelSelectionView, ModelSourceView, SetConversationModelRequest,
-    SetDefaultModelRequest, SetEnabledRequest, UpdateSourceRequest,
+    AddSourceModelsRequest, CreateSourceRequest, DiscoverRequest, DiscoverResponse, ModelCatalogView,
+    ModelSelectionView, ModelSourceView, SetConversationModelRequest, SetDefaultModelRequest, SetEnabledRequest,
+    UpdateSourceRequest,
 };
 
 pub fn router() -> Router {
@@ -61,19 +60,6 @@ pub fn router() -> Router {
             get(get_model_services).post(create_model_source),
         )
         .route("/operator/model-services/discover", post(discover_models))
-        .route("/operator/model-services/eta/refresh", post(refresh_eta_gateway))
-        .route("/operator/model-services/eta/login/start", post(start_eta_login))
-        .route("/operator/model-services/eta/login/status", post(poll_eta_login))
-        .route("/operator/model-services/eta/login/submit", post(submit_eta_login))
-        .route("/operator/model-services/eta/login/cancel", post(cancel_eta_login))
-        .route(
-            "/operator/model-services/eta/connections/enabled",
-            put(set_eta_connection_enabled),
-        )
-        .route(
-            "/operator/model-services/eta/connections/{id}",
-            delete(remove_eta_connection),
-        )
         .route(
             "/operator/model-services/{id}",
             get(get_model_source)
@@ -404,44 +390,4 @@ async fn set_conversation_model(
     model_services::set_conversation_model(&db, id, request).await?;
     let conversation = engine::load_conversation(&db, id).await?;
     Ok(ApiResponse::ok(conversation.current_model))
-}
-
-async fn refresh_eta_gateway(
-    Extension(db): Extension<DatabaseConnection>,
-) -> Result<ApiResponse<EtaGatewayView>, ApiError> {
-    Ok(ApiResponse::ok(model_services::eta_refresh(&db).await?))
-}
-
-async fn start_eta_login(Json(request): Json<EtaLoginStartRequest>) -> Result<ApiResponse<EtaLoginView>, ApiError> {
-    Ok(ApiResponse::ok(model_services::eta_login_start(request).await?))
-}
-
-async fn poll_eta_login(Json(request): Json<EtaLoginPollRequest>) -> Result<ApiResponse<EtaLoginView>, ApiError> {
-    Ok(ApiResponse::ok(model_services::eta_login_poll(request).await?))
-}
-
-async fn submit_eta_login(Json(request): Json<EtaLoginSubmitRequest>) -> Result<ApiResponse<EtaLoginView>, ApiError> {
-    Ok(ApiResponse::ok(model_services::eta_login_submit(request).await?))
-}
-
-async fn cancel_eta_login(Json(request): Json<EtaConnectionRequest>) -> Result<ApiResponse<bool>, ApiError> {
-    Ok(ApiResponse::ok(model_services::eta_login_cancel(request).await?))
-}
-
-async fn set_eta_connection_enabled(
-    Extension(db): Extension<DatabaseConnection>,
-    Json(request): Json<EtaConnectionEnabledRequest>,
-) -> Result<ApiResponse<EtaGatewayView>, ApiError> {
-    Ok(ApiResponse::ok(
-        model_services::eta_set_connection_enabled(&db, request).await?,
-    ))
-}
-
-async fn remove_eta_connection(
-    Extension(db): Extension<DatabaseConnection>,
-    Path(id): Path<String>,
-) -> Result<ApiResponse<EtaGatewayView>, ApiError> {
-    Ok(ApiResponse::ok(
-        model_services::eta_remove_connection(&db, EtaConnectionRequest { id }).await?,
-    ))
 }

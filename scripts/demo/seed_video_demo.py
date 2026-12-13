@@ -345,8 +345,6 @@ REQUIRED_SCHEMA = {
         "quota_summary",
         "last_checked_at",
         "enabled",
-        "imported_from_eta",
-        "device_session_json",
         "created_at",
         "updated_at",
     },
@@ -943,8 +941,8 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
         INSERT INTO operator_model_source (
             id, kind, name, base_url, api_key_cipher, secret_suffix, status,
             status_detail, quota_summary, last_checked_at, enabled,
-            imported_from_eta, device_session_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)
+            created_at, updated_at
+        ) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             (
@@ -976,27 +974,13 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
                 now,
             ),
             (
-                990_100_003,
-                "eta_gateway",
-                "Eta Token Plan",
-                "eta://gateway",
-                None,
-                "ready",
-                "外部 Eta gateway 正常；Codex 已连接，Grok 登录需要处理",
-                "Codex 剩余 78% · Grok 登录失效",
-                demo_created_at(3),
-                1,
-                older,
-                now,
-            ),
-            (
                 990_100_004,
                 "openrouter",
                 "OpenRouter",
                 "https://openrouter.ai/api/v1",
                 "4321",
                 "auth_expired",
-                "API key 登录失效；请更新密钥",
+                "API Key 无效，请更新密钥",
                 "按量计费",
                 demo_created_at(4),
                 0,
@@ -1017,9 +1001,6 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
             (990_101_002, 990_100_001, "deepseek-reasoner", "DeepSeek Reasoner", 131072, 16384, 1, 0, now),
             (990_101_003, 990_100_002, "qwen3-coder", "Qwen3 Coder", 262144, 32768, 1, 0, now),
             (990_101_004, 990_100_002, "codex-mini", "Codex Mini", 200000, 16000, 1, 0, now),
-            (990_101_005, 990_100_003, "openai/gpt-5.2-codex", "GPT-5.2 Codex", 272000, 16000, 1, 0, now),
-            (990_101_006, 990_100_003, "xai/grok-4", "Grok 4", 256000, 16000, 1, 0, now),
-            (990_101_007, 990_100_003, "gemini/gemini-2.5-pro", "Gemini 2.5 Pro", 1000000, 32000, 1, 0, now),
             (990_101_008, 990_100_004, "openrouter/auto", "OpenRouter Auto", 128000, 16384, 0, 0, now),
         ),
     )
@@ -1299,7 +1280,7 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
                 DEMO_OPERATOR_CONVERSATION_ID,
                 "assistant",
                 "已生成收藏维护计划。规则：冬季、参考；排除：mid:990010107。下一步运行候选预览，写入前还会要求人工确认。",
-                json.dumps({"plan": plan, "provider": "eta-fixture", "model": "deterministic-demo"}),
+                json.dumps({"plan": plan, "provider": "offline-fixture", "model": "deterministic-demo"}),
                 63,
                 now,
             ),
@@ -1399,7 +1380,7 @@ def seed_operator_data(connection: sqlite3.Connection) -> None:
         INSERT INTO operator_usage (
             id, conversation_id, task_id, run_id, provider, model,
             prompt_tokens, completion_tokens, total_tokens, cost_micros, created_at
-        ) VALUES (?, ?, ?, ?, 'eta-fixture', 'deterministic-demo', 126, 48, 174, 0, ?)
+        ) VALUES (?, ?, ?, ?, 'offline-fixture', 'deterministic-demo', 126, 48, 174, 0, ?)
         """,
         (
             990_077_001,

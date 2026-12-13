@@ -26,8 +26,6 @@ import type {
 	OperatorConversationDetail,
 	OperatorConversationSummary,
 	OperatorDiscoverResponse,
-	OperatorEtaGateway,
-	OperatorEtaLoginResponse,
 	OperatorModelCatalog,
 	OperatorModelSelection,
 	OperatorModelSource,
@@ -461,8 +459,6 @@ class ApiClient {
 		apiKey?: string;
 		models: string[];
 		defaultModel?: string;
-		importedFromEta?: boolean;
-		deviceSession?: Record<string, unknown> | null;
 	}): Promise<ApiResponse<OperatorModelSource>> {
 		return this.post<OperatorModelSource>('/operator/model-services', request);
 	}
@@ -525,53 +521,6 @@ class ApiClient {
 		request: { sourceId: number | null; modelId: string | null }
 	): Promise<ApiResponse<OperatorModelSelection | null>> {
 		return this.put<OperatorModelSelection | null>(`/operator/conversations/${id}/model`, request);
-	}
-
-	async refreshOperatorEtaGateway(): Promise<ApiResponse<OperatorEtaGateway>> {
-		return this.post<OperatorEtaGateway>('/operator/model-services/eta/refresh', {});
-	}
-
-	async startOperatorEtaLogin(connector: string): Promise<ApiResponse<OperatorEtaLoginResponse>> {
-		return this.post<OperatorEtaLoginResponse>('/operator/model-services/eta/login/start', {
-			connector
-		});
-	}
-
-	async pollOperatorEtaLogin(id: string): Promise<ApiResponse<OperatorEtaLoginResponse>> {
-		return this.post<OperatorEtaLoginResponse>('/operator/model-services/eta/login/status', {
-			id
-		});
-	}
-
-	async submitOperatorEtaLogin(
-		id: string,
-		apiKey: string
-	): Promise<ApiResponse<OperatorEtaLoginResponse>> {
-		return this.post<OperatorEtaLoginResponse>('/operator/model-services/eta/login/submit', {
-			id,
-			apiKey
-		});
-	}
-
-	async cancelOperatorEtaLogin(id: string): Promise<ApiResponse<boolean>> {
-		return this.post<boolean>('/operator/model-services/eta/login/cancel', { id });
-	}
-
-	async setOperatorEtaConnectionEnabled(
-		id: string,
-		enabled: boolean
-	): Promise<ApiResponse<OperatorEtaGateway>> {
-		return this.put<OperatorEtaGateway>('/operator/model-services/eta/connections/enabled', {
-			id,
-			enabled
-		});
-	}
-
-	async removeOperatorEtaConnection(id: string): Promise<ApiResponse<OperatorEtaGateway>> {
-		return this.request<OperatorEtaGateway>(
-			`/operator/model-services/eta/connections/${encodeURIComponent(id)}`,
-			'DELETE'
-		);
 	}
 
 	async createOperatorConversation(request: {
@@ -754,8 +703,6 @@ const api = {
 		apiKey?: string;
 		models: string[];
 		defaultModel?: string;
-		importedFromEta?: boolean;
-		deviceSession?: Record<string, unknown> | null;
 	}) => apiClient.createOperatorModelSource(request),
 	getOperatorModelSource: (id: number) => apiClient.getOperatorModelSource(id),
 	updateOperatorModelSource: (
@@ -782,15 +729,6 @@ const api = {
 		id: number,
 		request: { sourceId: number | null; modelId: string | null }
 	) => apiClient.setOperatorConversationModel(id, request),
-	refreshOperatorEtaGateway: () => apiClient.refreshOperatorEtaGateway(),
-	startOperatorEtaLogin: (connector: string) => apiClient.startOperatorEtaLogin(connector),
-	pollOperatorEtaLogin: (id: string) => apiClient.pollOperatorEtaLogin(id),
-	submitOperatorEtaLogin: (id: string, apiKey: string) =>
-		apiClient.submitOperatorEtaLogin(id, apiKey),
-	cancelOperatorEtaLogin: (id: string) => apiClient.cancelOperatorEtaLogin(id),
-	setOperatorEtaConnectionEnabled: (id: string, enabled: boolean) =>
-		apiClient.setOperatorEtaConnectionEnabled(id, enabled),
-	removeOperatorEtaConnection: (id: string) => apiClient.removeOperatorEtaConnection(id),
 	createOperatorConversation: (request: { title?: string; context?: Record<string, unknown> }) =>
 		apiClient.createOperatorConversation(request),
 	searchOperatorConversations: (query: string) => apiClient.searchOperatorConversations(query),

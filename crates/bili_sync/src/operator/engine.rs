@@ -509,30 +509,79 @@ pub async fn send_message(
         }
     };
 
-    for _ in 0..3 {
-        if decision.plan.tool_requests.is_empty() {
-            break;
-        }
-        for request in &decision.plan.tool_requests {
-            let result = execute_tool_request(db, run.id, request).await?;
-            tool_results.push(serde_json::to_value(&result)?);
-            let artifact_content = serde_json::to_string_pretty(&result)?;
-            operator_artifact::ActiveModel {
-                id: Default::default(),
-                task_id: Set(task.id),
-                run_id: Set(Some(run.id)),
-                kind: Set("tool_result".to_string()),
-                title: Set(format!("{} 分析结果", result.tool)),
-                content_type: Set("application/json".to_string()),
-                content: Set(artifact_content),
-                created_at: Set(Utc::now().naive_utc()),
+    let mut seen = std::collections::BTreeSet::new();
+    let mut sources = Vec::new();
+    let result: Result<()> = async {
+        for round in 1..=3 {
+            let mut searched = false;
+            if let Some(query) = decision
+                .plan
+                .search
+                .take()
+                .filter(|_| decision.plan.questions.is_empty())
+            {
+                let keyword = query.keyword.trim();
+                let page = query.page.unwrap_or(1).clamp(1, 50);
+                ensure!((1..=80).contains(&keyword.chars().count()), "搜索词应为 1 至 80 个字符");
+                if !seen.insert((query.users, keyword.to_lowercase(), page)) {
+                    break;
+                }
+                let mut data = if query.users {
+                    serde_json::to_value(search_users(db, bili_client, keyword, page, 10).await?)?
+                } else {
+                    let mut result = search_videos(db, bili_client, keyword, page, 10).await?;
+                    for item in &mut result.items {
+                        item.description = truncate(&item.description, 240);
+                        item.tags.truncate(16);
+                        if !sources.iter().any(|v: &SearchVideo| v.bvid == item.bvid) {
+                            sources.push(item.clone());
+                        }
+                    }
+                    serde_json::to_value(result)?
+                };
+                data["tool"] = json!("search");
+                data["query"] = json!(query);
+                data["remainingRounds"] = json!(3 - round);
+                tool_results.push(data);
+                searched = true;
             }
-            .insert(db)
-            .await?;
+            if !searched && decision.plan.tool_requests.is_empty() {
+                break;
+            }
+            for request in &decision.plan.tool_requests {
+                let result = execute_tool_request(db, run.id, request).await?;
+                tool_results.push(serde_json::to_value(&result)?);
+                let artifact_content = serde_json::to_string_pretty(&result)?;
+                operator_artifact::ActiveModel {
+                    id: Default::default(),
+                    task_id: Set(task.id),
+                    run_id: Set(Some(run.id)),
+                    kind: Set("tool_result".to_string()),
+                    title: Set(format!("{} 分析结果", result.tool)),
+                    content_type: Set("application/json".to_string()),
+                    content: Set(artifact_content),
+                    created_at: Set(Utc::now().naive_utc()),
+                }
+                .insert(db)
+                .await?;
+            }
+            decision = sidecar.decide(&history, &task.rules_json, &tool_results).await?;
         }
-        decision = sidecar.decide(&history, &task.rules_json, &tool_results).await?;
+        if decision.plan.search.take().is_some()
+            || (!seen.is_empty() && decision.plan.answer.as_deref().is_none_or(|s| s.trim().is_empty()))
+        {
+            decision.plan.answer = Some(format!(
+                "本轮检索已停止，找到 {} 条不重复的视频。可调整关键词继续搜索。",
+                sources.len()
+            ));
+        }
+        validate_plan(&decision.plan)
     }
-    validate_plan(&decision.plan)?;
+    .await;
+    if let Err(error) = result {
+        fail_run(db, run.id, &error, bili_client).await?;
+        return Err(error);
+    }
     persist_usage(
         db,
         Some(conversation_id),
@@ -553,6 +602,7 @@ pub async fn send_message(
         content: Set(assistant_text.clone()),
         metadata_json: Set(Some(json!({
             "plan": decision.plan,
+            "sources": sources,
             "provider": sidecar.status().provider,
             "model": sidecar.status().model,
             "raw": decision.raw
@@ -568,6 +618,7 @@ pub async fn send_message(
         phase: Set("planned".to_string()),
         message: Set(match status.as_str() {
             "waiting_for_user" => "计划已生成，等待补充信息".to_string(),
+            "completed" => "已完成检索与回答".to_string(),
             _ => "安全计划已生成，可运行预览".to_string(),
         }),
         finished_at: Set(Some(Utc::now().naive_utc())),
@@ -1071,8 +1122,14 @@ pub async fn search_users(
                 official: "本地夹具".to_string(),
             });
         }
-        let items = users.into_values().collect::<Vec<_>>();
+        let mut items = users.into_values().collect::<Vec<_>>();
         let total = items.len() as u64;
+        let page_size = page_size.clamp(1, 50);
+        items = items
+            .into_iter()
+            .skip(page.saturating_sub(1).saturating_mul(page_size) as usize)
+            .take(page_size as usize)
+            .collect();
         return Ok(SearchPage {
             page,
             page_size,
@@ -1106,6 +1163,11 @@ pub async fn search_videos(
                 keyword.is_empty()
                     || video.name.to_lowercase().contains(&keyword)
                     || video.intro.to_lowercase().contains(&keyword)
+                    || video.upper_name.to_lowercase().contains(&keyword)
+                    || video
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.0.iter().any(|tag| tag.to_lowercase().contains(&keyword)))
             })
             .map(|video| SearchVideo {
                 bvid: video.bvid,
@@ -1121,7 +1183,13 @@ pub async fn search_videos(
             })
             .collect::<Vec<_>>();
         let total = items.len() as u64;
-        items.truncate(page_size.clamp(1, 50) as usize);
+        let page_size = page_size.clamp(1, 50);
+        items = items
+            .into_iter()
+            .skip(page.saturating_sub(1).saturating_mul(page_size) as usize)
+            .take(page_size as usize)
+            .collect();
+
         return Ok(SearchPage {
             page,
             page_size,
@@ -1297,6 +1365,8 @@ async fn apply_plan(
         plan.mode == "favorite_maintenance" && (folder_id.is_none() || plan.favorite_action == "none");
     let status = if !plan.questions.is_empty() || waiting_for_favorite {
         "waiting_for_user"
+    } else if plan.mode != "favorite_maintenance" && plan.answer.as_deref().is_some_and(|a| !a.trim().is_empty()) {
+        "completed"
     } else {
         "ready"
     };
@@ -1718,6 +1788,8 @@ fn assistant_plan_message(plan: &OperatorPlan, status: &str) -> String {
                 plan.exclusions.join("、")
             }
         )
+    } else if let Some(answer) = plan.answer.as_deref().filter(|s| !s.trim().is_empty()) {
+        answer.to_owned()
     } else {
         format!(
             "已生成{}计划，包含 {} 个只读工具请求。运行后可查看结构化结果与数据覆盖范围。",
@@ -1905,7 +1977,6 @@ async fn sidecar_status(db: &DatabaseConnection, source_id: Option<i64>, model_i
             model: None,
             source: Some("model_service".to_string()),
             reason: Some(format!("模型服务不可用：{error:#}")),
-            chat_ops_exposed_by_agentd: false,
         },
     }
 }
@@ -1916,6 +1987,67 @@ mod tests {
     use sea_orm::Database;
 
     use super::*;
+
+    #[tokio::test]
+    async fn search_returns_cross_uploader_sources_without_favorite_actions() -> Result<()> {
+        use sea_orm::IntoActiveModel;
+        // 在独立进程中启用离线夹具，不修改并行测试的环境变量。
+        if !model_services::is_demo() {
+            let status = std::process::Command::new(std::env::current_exe()?)
+                .env("BILI_EYE_OPERATOR_DEMO", "1")
+                .arg("search_returns_cross_uploader_sources_without_favorite_actions")
+                .status()?;
+            ensure!(status.success(), "离线检索测试失败");
+            return Ok(());
+        }
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        let client = BiliClient::new();
+        for (id, name) in [(1, "青桥停演回应"), (2, "嘉宾访谈"), (3, "其他作品")] {
+            video::Model {
+                id,
+                bvid: format!("BVDEMO{id:06}"),
+                name: name.into(),
+                upper_id: i64::from(id),
+                upper_name: format!("UP{id}"),
+                tags: (id == 2).then(|| vec![String::from("青桥停演")].into()),
+                valid: true,
+                ..Default::default()
+            }
+            .into_active_model()
+            .insert(&db)
+            .await?;
+        }
+        let page = search_videos(&db, &client, "青桥停演", 2, 1).await?;
+        assert_eq!(page.total, 2);
+        assert_eq!(page.items.len(), 1);
+        let detail = create_conversation(
+            &db,
+            CreateConversationRequest {
+                title: None,
+                context: json!({}),
+            },
+        )
+        .await?;
+        let result = send_message(
+            &db,
+            &client,
+            detail.conversation.id,
+            SendMessageRequest {
+                content: "青桥停演".into(),
+                context: json!({}),
+            },
+        )
+        .await?;
+        let reply = result.messages.last().unwrap();
+        assert!(reply.content.contains("2 条视频"));
+        let sources = reply.metadata.as_ref().unwrap()["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_ne!(sources[0]["mid"], sources[1]["mid"]);
+        assert!(result.approvals.is_empty());
+        assert_eq!(result.task.unwrap().status, "completed");
+        Ok(())
+    }
 
     #[test]
     fn context_is_capped_before_persistence() {

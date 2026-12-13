@@ -14,7 +14,7 @@
 		OperatorCandidate,
 		OperatorConversationDetail,
 		OperatorDiscoverResponse,
-		OperatorEtaLoginResponse,
+		OperatorSearchVideo,
 		OperatorModelCatalog,
 		OperatorModelPreset,
 		OperatorModelSource,
@@ -33,7 +33,6 @@
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import RouteIcon from '@lucide/svelte/icons/route';
 	import ServerCogIcon from '@lucide/svelte/icons/server-cog';
-	import SparkleIcon from '@lucide/svelte/icons/sparkle';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import CheckIcon from '@lucide/svelte/icons/check';
@@ -89,11 +88,6 @@
 	let wizardError = $state('');
 	let detailNewKey = $state('');
 	let modelConfirmAction = $state<'disable' | 'delete' | null>(null);
-	let etaLogin = $state<OperatorEtaLoginResponse | null>(null);
-	let etaLoginConnector = $state('');
-	let etaLoginApiKey = $state('');
-	let etaConnectionConfirm = $state<string | null>(null);
-	let etaConnectionBusy = $state<string | null>(null);
 	let chatScroll: HTMLDivElement;
 
 	const pendingApproval = $derived(
@@ -130,16 +124,6 @@
 	);
 	const wizardGroups = $derived([
 		{
-			key: 'recommended',
-			label: '推荐',
-			presets: (modelCatalog?.presets ?? []).filter((preset) => preset.group === 'recommended')
-		},
-		{
-			key: 'subscription',
-			label: '订阅登录',
-			presets: (modelCatalog?.presets ?? []).filter((preset) => preset.group === 'subscription')
-		},
-		{
 			key: 'api_key',
 			label: 'API Key',
 			presets: (modelCatalog?.presets ?? []).filter((preset) => preset.group === 'api_key')
@@ -160,7 +144,6 @@
 		try {
 			bootstrap = (await api.getOperatorBootstrap()).data;
 			await loadModelCatalog();
-			await loadFolders();
 			const requested = Number(page.url.searchParams.get('conversation'));
 			if (requested) {
 				await openConversation(requested);
@@ -235,16 +218,6 @@
 	}
 
 	function chooseModelPreset(preset: OperatorModelPreset) {
-		if (preset.authMode === 'eta_gateway') {
-			const source = modelCatalog?.sources.find((item) => item.kind === 'eta_gateway');
-			if (!source) {
-				modelServicesError = 'Eta Token Plan 尚未由 Eta gateway 同步';
-				void loadModelCatalog();
-				return;
-			}
-			openModelSource(source.id);
-			return;
-		}
 		wizardPreset = preset;
 		wizardBaseUrl = preset.baseUrl;
 		wizardDefaultModel = preset.defaultModel;
@@ -349,109 +322,6 @@
 			wizardError = errorMessage(error);
 		} finally {
 			wizardBusy = false;
-		}
-	}
-
-	async function refreshEtaGateway() {
-		modelServicesBusy = true;
-		modelServicesError = '';
-		try {
-			await api.refreshOperatorEtaGateway();
-			await loadModelCatalog();
-			toast.success('Eta gateway 已同步');
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			modelServicesBusy = false;
-		}
-	}
-
-	async function startEtaLogin(connector: string) {
-		etaConnectionBusy = connector;
-		modelServicesError = '';
-		try {
-			etaLoginConnector = connector;
-			etaLogin = (await api.startOperatorEtaLogin(connector)).data;
-			modelServicesError = etaLogin.deviceCode || etaLogin.verificationUrl ? '' : etaLogin.message;
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			etaConnectionBusy = null;
-		}
-	}
-
-	async function pollEtaLogin() {
-		if (!etaLogin?.id) return;
-		etaConnectionBusy = etaLoginConnector || 'eta-login';
-		try {
-			etaLogin = (await api.pollOperatorEtaLogin(etaLogin.id)).data;
-			modelServicesError = etaLogin.status === 'failed' ? etaLogin.message : modelServicesError;
-			if (etaLogin.status === 'succeeded') {
-				etaLogin = null;
-				await loadModelCatalog();
-				toast.success('Eta 账号登录成功');
-			}
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			etaConnectionBusy = null;
-		}
-	}
-
-	async function submitEtaApiKey() {
-		if (!etaLogin?.id || !etaLoginApiKey.trim()) return;
-		etaConnectionBusy = etaLoginConnector || 'eta-login';
-		try {
-			etaLogin = (await api.submitOperatorEtaLogin(etaLogin.id, etaLoginApiKey.trim())).data;
-			etaLoginApiKey = '';
-			if (etaLogin.status === 'succeeded') {
-				etaLogin = null;
-				await loadModelCatalog();
-				toast.success('Eta 凭据已提交');
-			}
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			etaConnectionBusy = null;
-		}
-	}
-
-	async function cancelEtaLogin() {
-		if (etaLogin?.id) {
-			try {
-				await api.cancelOperatorEtaLogin(etaLogin.id);
-			} catch (error) {
-				modelServicesError = errorMessage(error);
-			}
-		}
-		etaLogin = null;
-		etaLoginApiKey = '';
-		etaLoginConnector = '';
-	}
-
-	async function setEtaConnectionEnabled(id: string, enabled: boolean) {
-		etaConnectionBusy = id;
-		try {
-			await api.setOperatorEtaConnectionEnabled(id, enabled);
-			await loadModelCatalog();
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			etaConnectionBusy = null;
-		}
-	}
-
-	async function removeEtaConnection(id: string) {
-		etaConnectionBusy = id;
-		try {
-			await api.removeOperatorEtaConnection(id);
-			etaConnectionConfirm = null;
-			await loadModelCatalog();
-			toast.success('Eta 账号已移除');
-		} catch (error) {
-			modelServicesError = errorMessage(error);
-		} finally {
-			etaConnectionBusy = null;
 		}
 	}
 
@@ -737,7 +607,6 @@
 	async function loadFolders() {
 		try {
 			folderOptions = (await api.getOperatorFavoriteFolders()).data;
-			if (selectedFolderId === null && folderOptions[0]) selectedFolderId = folderOptions[0].id;
 		} catch {
 			folderOptions = [];
 		}
@@ -787,19 +656,15 @@
 		const labels: Record<string, string> = {
 			ready: '正常',
 			rate_limited: '限流',
-			auth_expired: '登录失效',
+			auth_expired: '密钥无效',
 			error: '错误',
 			disabled: '已停用',
-			unconnected: '未连接',
-			needs_login: '等待登录'
+			unconnected: '未连接'
 		};
 		return labels[status] ?? status;
 	}
 
 	function modelSourceIcon(kind: string) {
-		if (kind === 'eta_gateway') return ServerCogIcon;
-		if (kind === 'codex') return CodeIcon;
-		if (kind === 'grok') return SparkleIcon;
 		if (kind === 'deepseek') return BrainIcon;
 		if (kind === 'moonshot_cn' || kind === 'moonshot_intl') return MoonIcon;
 		if (kind === 'openrouter') return RouteIcon;
@@ -825,6 +690,18 @@
 		return taskStatusLabel(run.status);
 	}
 
+	const videoSources = $derived.by(() => {
+		const videos = new Map<string, OperatorSearchVideo>();
+		for (const message of [...(active?.messages ?? [])].reverse()) {
+			if (message.role !== 'assistant' || !Array.isArray(message.metadata?.sources)) continue;
+			for (const item of message.metadata.sources as OperatorSearchVideo[]) {
+				if (/^BV[a-zA-Z0-9]+$/.test(item.bvid) && !videos.has(item.bvid))
+					videos.set(item.bvid, item);
+			}
+		}
+		return [...videos.values()];
+	});
+
 	function artifactTools(artifact: OperatorArtifact): Array<Record<string, unknown>> {
 		const content = artifact.content as { tools?: Array<Record<string, unknown>> } | null;
 		return content?.tools ?? [];
@@ -845,6 +722,45 @@
 		return (error as ApiError)?.message ?? '未知错误';
 	}
 </script>
+
+{#snippet sourceList()}
+	{#if videoSources.length}
+		<section class="result-section">
+			<header>
+				<span class="operator-section-label">对话中的原视频</span><small
+					>{videoSources.length} 条 · 按 BV 号去重</small
+				>
+			</header>
+			<div class="source-list">
+				{#each videoSources as video (video.bvid)}
+					<article class="source-video">
+						<a
+							href={`https://www.bilibili.com/video/${video.bvid}/`}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							{#if video.cover && (/^https:\/\/[a-z0-9.-]+\.hdslb\.com\//i.test(video.cover) || video.cover.startsWith('/demo-covers/'))}
+								<img src={video.cover} alt="" loading="lazy" referrerpolicy="no-referrer" />
+							{/if}
+							<strong>{video.title}</strong>
+						</a>
+						<a
+							href={`https://space.bilibili.com/${video.mid}`}
+							target="_blank"
+							rel="noopener noreferrer">{video.author} · UID {video.mid}</a
+						>
+						<small
+							>{video.bvid}{video.pubdate > 0
+								? ' · ' + new Date(video.pubdate * 1000).toLocaleDateString('zh-CN')
+								: ''}</small
+						>
+						{#if video.tags.length}<small>{video.tags.slice(0, 5).join(' · ')}</small>{/if}
+					</article>
+				{/each}
+			</div>
+		</section>
+	{/if}
+{/snippet}
 
 <svelte:head>
 	<title>快捷操作 - Bili Eye</title>
@@ -903,10 +819,6 @@
 					{!availableModels.length
 						? '尚未配置可用模型，请先添加模型服务。'
 						: (bootstrap?.sidecar.reason ?? '正在检查本地 sidecar 配置。')}
-				</p>
-				<p>
-					Eta provider 未发现。已探测 Eta agentd 的 provider/session RPC；当前协议没有 llm chat
-					RPC， 因此适配层直接读取本地 provider 配置，且不会暴露 API key。
 				</p>
 				<button class="text-action" type="button" onclick={() => openModelServices()}>
 					打开模型服务配置
@@ -1047,35 +959,48 @@
 			</div>
 
 			<div class="operator-composer">
-				<div class="composer-context">
-					<label>
-						<FolderHeartIcon />
-						<select bind:value={selectedFolderId} disabled={!folderOptions.length}>
-							<option value={null}>选择现有收藏夹</option>
-							{#each folderOptions as folder (folder.id)}
-								<option value={folder.id}>{folder.name} · {folder.mediaCount}</option>
-							{/each}
-						</select>
-					</label>
-					<div class="composer-new-folder">
-						<input bind:value={newFolderName} placeholder="新收藏夹" />
-						<button
-							type="button"
-							title="创建收藏夹"
-							disabled={!newFolderName.trim() || actionBusy}
-							onclick={createFolder}
-						>
-							<PlusIcon />
+				<details
+					class="folder-options"
+					ontoggle={(event) => {
+						if (event.currentTarget.open && !folderOptions.length) void loadFolders();
+					}}
+				>
+					<summary
+						>收藏夹操作{selectedFolderId
+							? ' · ' +
+								(folderOptions.find((f) => f.id === selectedFolderId)?.name ?? selectedFolderId)
+							: ''}</summary
+					>
+					<div class="composer-context">
+						<label>
+							<FolderHeartIcon />
+							<select bind:value={selectedFolderId} disabled={!folderOptions.length}>
+								<option value={null}>选择现有收藏夹</option>
+								{#each folderOptions as folder (folder.id)}
+									<option value={folder.id}>{folder.name} · {folder.mediaCount}</option>
+								{/each}
+							</select>
+						</label>
+						<div class="composer-new-folder">
+							<input bind:value={newFolderName} placeholder="新收藏夹" />
+							<button
+								type="button"
+								title="创建收藏夹"
+								disabled={!newFolderName.trim() || actionBusy}
+								onclick={createFolder}
+							>
+								<PlusIcon />
+							</button>
+						</div>
+						<button class="icon-action" type="button" title="刷新收藏夹" onclick={loadFolders}>
+							<RefreshCwIcon />
 						</button>
 					</div>
-					<button class="icon-action" type="button" title="刷新收藏夹" onclick={loadFolders}>
-						<RefreshCwIcon />
-					</button>
-				</div>
+				</details>
 				<textarea
 					bind:value={draft}
 					rows="3"
-					placeholder="例如：把 990100001 收藏夹里命中“配置”的失效视频取消收藏"
+					placeholder="例如：搜一下青桥停演，找不同 UP 主发布的回应和访谈，附上原视频"
 					disabled={!active || !active.sidecar.available || !availableModels.length || sending}
 					onkeydown={(event) => {
 						if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') sendMessage();
@@ -1113,26 +1038,26 @@
 			</div>
 
 			{#if active?.task}
-				<div class="task-summary">
-					<div>
-						<span>模式</span>
-						<strong>{active.task.mode}</strong>
+				{#if active.task.mode === 'favorite_maintenance'}<div class="task-summary">
+						<div>
+							<span>模式</span>
+							<strong>{active.task.mode}</strong>
+						</div>
+						<div>
+							<span>动作</span>
+							<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
+						</div>
+						<div>
+							<span>目标</span>
+							<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
+						</div>
+						<div>
+							<span>候选</span>
+							<strong>{active.candidates.length}</strong>
+						</div>
 					</div>
-					<div>
-						<span>动作</span>
-						<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
-					</div>
-					<div>
-						<span>目标</span>
-						<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
-					</div>
-					<div>
-						<span>候选</span>
-						<strong>{active.candidates.length}</strong>
-					</div>
-				</div>
-
-				{#if latestRun}
+				{/if}
+				{#if latestRun && !(active.task.status === 'completed' && active.plan?.answer)}
 					<div class="run-meter">
 						<div class="run-meter__head">
 							<span>{latestRun.phase}</span>
@@ -1149,7 +1074,7 @@
 				{/if}
 
 				<div class="result-actions">
-					{#if ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
+					{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
 						<button type="button" class="primary-action" disabled={actionBusy} onclick={runPreview}>
 							<PlayIcon />
 							运行预览
@@ -1186,6 +1111,7 @@
 				<div class="operator-empty">计划生成后显示规则、运行与候选</div>
 			{/if}
 
+			{@render sourceList()}
 			{#if active?.rules.length}
 				<section class="result-section">
 					<header>
@@ -1379,26 +1305,26 @@
 			</Sheet.Header>
 			<div class="operator-sheet__scroll operator-sheet__results">
 				{#if active?.task}
-					<div class="task-summary">
-						<div>
-							<span>模式</span>
-							<strong>{active.task.mode}</strong>
+					{#if active.task.mode === 'favorite_maintenance'}<div class="task-summary">
+							<div>
+								<span>模式</span>
+								<strong>{active.task.mode}</strong>
+							</div>
+							<div>
+								<span>动作</span>
+								<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
+							</div>
+							<div>
+								<span>目标</span>
+								<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
+							</div>
+							<div>
+								<span>候选</span>
+								<strong>{active.candidates.length}</strong>
+							</div>
 						</div>
-						<div>
-							<span>动作</span>
-							<strong>{String(active.plan?.favoriteAction ?? 'none')}</strong>
-						</div>
-						<div>
-							<span>目标</span>
-							<strong>{active.task.folderName ?? active.task.folderId ?? '—'}</strong>
-						</div>
-						<div>
-							<span>候选</span>
-							<strong>{active.candidates.length}</strong>
-						</div>
-					</div>
-
-					{#if latestRun}
+					{/if}
+					{#if latestRun && !(active.task.status === 'completed' && active.plan?.answer)}
 						<div class="run-meter">
 							<div class="run-meter__head">
 								<span>{latestRun.phase}</span>
@@ -1415,7 +1341,7 @@
 					{/if}
 
 					<div class="result-actions">
-						{#if ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
+						{#if !(active.task.status === 'completed' && active.plan?.answer && active.task.mode !== 'favorite_maintenance') && ['ready', 'completed', 'failed', 'waiting_for_user'].includes(active.task.status)}
 							<button
 								type="button"
 								class="primary-action"
@@ -1469,6 +1395,7 @@
 						</div>
 					{/if}
 
+					{@render sourceList()}
 					{#if active.rules.length}
 						<section class="result-section">
 							<header>
@@ -1858,43 +1785,39 @@
 									class="secondary-action"
 									type="button"
 									disabled={modelServicesBusy}
-									onclick={selectedModelSource.kind === 'eta_gateway'
-										? refreshEtaGateway
-										: testModelSource}
+									onclick={testModelSource}
 								>
 									<RefreshCwIcon />
-									{selectedModelSource.kind === 'eta_gateway' ? '同步 Eta' : '测试连接'}
+									测试连接
 								</button>
 								<button
 									class="secondary-action"
 									type="button"
-									disabled={modelServicesBusy || selectedModelSource.kind === 'eta_gateway'}
+									disabled={modelServicesBusy}
 									onclick={refreshModelSource}
 								>
 									<RefreshCwIcon />
 									刷新模型
 								</button>
-								{#if selectedModelSource.kind !== 'eta_gateway'}
-									<button
-										class="secondary-action"
-										type="button"
-										onclick={() =>
-											(modelConfirmAction = selectedModelSource.enabled ? 'disable' : null)}
-									>
-										{selectedModelSource.enabled ? '停用' : '启用'}
-									</button>
-									<button
-										class="danger-action"
-										type="button"
-										onclick={() => (modelConfirmAction = 'delete')}
-									>
-										<Trash2Icon />
-										删除
-									</button>
-								{/if}
+								<button
+									class="secondary-action"
+									type="button"
+									onclick={() =>
+										(modelConfirmAction = selectedModelSource.enabled ? 'disable' : null)}
+								>
+									{selectedModelSource.enabled ? '停用' : '启用'}
+								</button>
+								<button
+									class="danger-action"
+									type="button"
+									onclick={() => (modelConfirmAction = 'delete')}
+								>
+									<Trash2Icon />
+									删除
+								</button>
 							</div>
 
-							{#if !selectedModelSource.enabled && selectedModelSource.kind !== 'eta_gateway'}
+							{#if !selectedModelSource.enabled}
 								<button class="text-action" type="button" onclick={() => setSourceEnabled(true)}>
 									启用此来源
 								</button>
@@ -1925,191 +1848,6 @@
 										取消
 									</button>
 								</div>
-							{/if}
-
-							{#if selectedModelSource.kind === 'eta_gateway'}
-								<section class="model-detail__section">
-									<header>
-										<h3>Eta Gateway</h3>
-										<span>{modelCatalog?.etaGateway.ready ? '就绪' : '不可用'}</span>
-									</header>
-									<div class="eta-status-grid">
-										<div>
-											<small>账号状态</small>
-											<strong>{modelCatalog?.etaGateway.accountStatus ?? '状态未知'}</strong>
-										</div>
-										<div>
-											<small>配额</small>
-											<strong>{modelCatalog?.etaGateway.quotaSummary ?? '无额度信息'}</strong>
-										</div>
-										<div>
-											<small>上次检查</small>
-											<strong>
-												{modelCatalog?.etaGateway.checkedAt
-													? formatTime(modelCatalog.etaGateway.checkedAt)
-													: '尚未检查'}
-											</strong>
-										</div>
-									</div>
-									<p class="eta-chain-note">
-										Bili Eye → 受 token 保护的 Eta adapter → Eta llm provider → CPA。Bili Eye
-										不读取或保存 CPA 随机 /v1 key。
-									</p>
-								</section>
-
-								<section class="model-detail__section">
-									<header>
-										<h3>已连接账号</h3>
-										<span>{modelCatalog?.etaGateway.connections.length ?? 0} 个</span>
-									</header>
-									<div class="eta-account-list">
-										{#each modelCatalog?.etaGateway.connections ?? [] as connection (connection.id)}
-											<div class="eta-account-row" class:is-disabled={!connection.enabled}>
-												<span class="model-source-row__icon"><KeyRoundIcon /></span>
-												<span class="eta-account-row__main">
-													<strong>{connection.name}</strong>
-													<small>{connection.connector} · {connection.detail}</small>
-												</span>
-												<span class="model-status model-status--{connection.status}">
-													{modelStatusLabel(connection.status)}
-												</span>
-												<button
-													class="text-action"
-													type="button"
-													disabled={etaConnectionBusy === connection.id}
-													onclick={() =>
-														setEtaConnectionEnabled(connection.id, !connection.enabled)}
-												>
-													{connection.enabled ? '停用' : '启用'}
-												</button>
-												<button
-													class="text-action"
-													type="button"
-													disabled={etaConnectionBusy === connection.connector}
-													onclick={() => startEtaLogin(connection.connector)}
-												>
-													重新登录
-												</button>
-												<button
-													class="text-action"
-													type="button"
-													onclick={() => (etaConnectionConfirm = connection.id)}
-												>
-													移除
-												</button>
-											</div>
-										{:else}
-											<div class="operator-empty">Eta gateway 尚未连接账号</div>
-										{/each}
-									</div>
-									{#if etaConnectionConfirm}
-										<div class="model-confirm">
-											<CircleAlertIcon />
-											<span>删除后需要在 Eta gateway 重新登录，确认移除该账号？</span>
-											<button
-												class="danger-action"
-												type="button"
-												disabled={etaConnectionBusy === etaConnectionConfirm}
-												onclick={() => removeEtaConnection(etaConnectionConfirm!)}
-											>
-												确认
-											</button>
-											<button
-												class="secondary-action"
-												type="button"
-												onclick={() => (etaConnectionConfirm = null)}
-											>
-												取消
-											</button>
-										</div>
-									{/if}
-								</section>
-
-								<section class="model-detail__section">
-									<header>
-										<h3>添加账号</h3>
-										<span>由 Eta gateway 管理</span>
-									</header>
-									<div class="eta-connector-list">
-										{#each modelCatalog?.etaGateway.connectors ?? [] as connector (connector.id)}
-											<button
-												class="model-directory__row"
-												type="button"
-												disabled={etaConnectionBusy === connector.id}
-												onclick={() => startEtaLogin(connector.id)}
-											>
-												<span>
-													<strong>{connector.name}</strong>
-													<small>
-														{connector.flow === 'oauth_device'
-															? '设备码订阅登录'
-															: connector.flow === 'api_key'
-																? 'API Key 登录，密钥只提交给 Eta'
-																: connector.flow}
-													</small>
-												</span>
-												<span>{connector.flow}</span>
-												<span class="text-action">连接</span>
-											</button>
-										{:else}
-											<div class="operator-empty">Eta gateway 未暴露登录 connector</div>
-										{/each}
-									</div>
-								</section>
-
-								{#if etaLogin}
-									<div class="eta-login-panel">
-										<div>
-											<strong>正在连接 {etaLoginConnector || etaLogin.provider}</strong>
-											<p>{etaLogin.message}</p>
-										</div>
-										{#if etaLogin.deviceCode}
-											<div class="device-code">
-												<code>{etaLogin.deviceCode}</code>
-												{#if etaLogin.verificationUrl}
-													<a href={etaLogin.verificationUrl} target="_blank" rel="noreferrer">
-														打开验证页面
-													</a>
-												{/if}
-											</div>
-										{/if}
-										{#if modelCatalog?.etaGateway.connectors.find((item) => item.id === etaLoginConnector)?.flow === 'api_key'}
-											<label class="model-field">
-												<span>API Key（只提交给 Eta gateway）</span>
-												<input
-													bind:value={etaLoginApiKey}
-													type="password"
-													autocomplete="new-password"
-													placeholder="不会保存到 Bili Eye"
-												/>
-											</label>
-										{/if}
-										<div class="model-test-row">
-											<button
-												class="secondary-action"
-												type="button"
-												disabled={etaConnectionBusy !== null}
-												onclick={pollEtaLogin}
-											>
-												<RefreshCwIcon />
-												检查状态
-											</button>
-											{#if modelCatalog?.etaGateway.connectors.find((item) => item.id === etaLoginConnector)?.flow === 'api_key'}
-												<button
-													class="primary-action"
-													type="button"
-													disabled={!etaLoginApiKey.trim() || etaConnectionBusy !== null}
-													onclick={submitEtaApiKey}
-												>
-													提交凭据
-												</button>
-											{/if}
-											<button class="text-action" type="button" onclick={cancelEtaLogin}>
-												取消
-											</button>
-										</div>
-									</div>
-								{/if}
 							{/if}
 
 							<section class="model-detail__section">
@@ -2681,6 +2419,12 @@
 		padding: 10px 12px 12px;
 	}
 
+	.folder-options summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+		margin-bottom: 8px;
+	}
 	.composer-context {
 		display: grid;
 		grid-template-columns: minmax(140px, 1fr) minmax(130px, 0.8fr) 30px;
@@ -2887,6 +2631,32 @@
 		gap: 7px;
 	}
 
+	.source-list {
+		max-height: 46vh;
+		overflow-y: auto;
+	}
+	.source-video {
+		display: grid;
+		gap: 4px;
+		padding: 10px 0;
+		border-bottom: 1px solid var(--color-rule);
+		overflow-wrap: anywhere;
+		font-size: var(--text-sm);
+	}
+	.source-video img {
+		width: 84px;
+		aspect-ratio: 16/10;
+		object-fit: cover;
+		float: left;
+		margin-right: 10px;
+		border-radius: 6px;
+	}
+	.source-video a:hover {
+		text-decoration: underline;
+	}
+	.source-video small {
+		color: var(--color-muted);
+	}
 	.result-section {
 		display: grid;
 		gap: 8px;
@@ -3400,7 +3170,6 @@
 	}
 
 	.model-status--rate_limited,
-	.model-status--needs_login,
 	.model-status--unconnected {
 		border-color: var(--status-waiting);
 		background: var(--status-waiting-soft);
@@ -3577,28 +3346,6 @@
 		color: var(--status-complete-ink);
 	}
 
-	.device-code {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 10px 12px;
-		border: 1px solid var(--status-waiting);
-		border-radius: var(--radius-control);
-		background: var(--status-waiting-soft);
-	}
-
-	.device-code code {
-		font-size: var(--text-lg);
-		font-weight: 750;
-		letter-spacing: 0.1em;
-	}
-
-	.device-code a {
-		color: var(--color-accent);
-		font-size: var(--text-xs);
-		text-decoration: underline;
-	}
-
 	.model-choice-list,
 	.model-directory {
 		display: grid;
@@ -3668,109 +3415,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 7px;
-	}
-
-	.eta-status-grid {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 1px;
-		border: 1px solid var(--color-rule-2);
-		border-radius: var(--radius-card);
-		overflow: hidden;
-		background: var(--color-rule-2);
-	}
-
-	.eta-status-grid > div {
-		display: grid;
-		gap: 4px;
-		min-width: 0;
-		padding: 10px 11px;
-		background: var(--color-plate);
-	}
-
-	.eta-status-grid small {
-		color: var(--color-muted);
-		font-size: 0.66rem;
-	}
-
-	.eta-status-grid strong {
-		overflow-wrap: anywhere;
-		font-size: var(--text-xs);
-		font-weight: 650;
-	}
-
-	.eta-chain-note {
-		margin: 0;
-		padding: 9px 10px;
-		border-left: 2px solid var(--color-accent);
-		background: var(--color-paper-2);
-		color: var(--color-muted);
-		font-size: 0.7rem;
-		line-height: 1.55;
-	}
-
-	.eta-account-list,
-	.eta-connector-list {
-		display: grid;
-		border: 1px solid var(--color-rule-2);
-		border-radius: var(--radius-card);
-		overflow: hidden;
-	}
-
-	.eta-account-row {
-		display: grid;
-		grid-template-columns: 34px minmax(0, 1fr) auto auto auto auto;
-		align-items: center;
-		gap: 8px;
-		padding: 9px 10px;
-		border-bottom: 1px solid var(--color-rule-2);
-		background: var(--color-plate);
-	}
-
-	.eta-account-row:last-child {
-		border-bottom: 0;
-	}
-
-	.eta-account-row.is-disabled {
-		opacity: 0.7;
-	}
-
-	.eta-account-row__main {
-		display: grid;
-		gap: 2px;
-		min-width: 0;
-	}
-
-	.eta-account-row__main strong,
-	.eta-account-row__main small {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.eta-account-row__main strong {
-		font-size: var(--text-sm);
-	}
-
-	.eta-account-row__main small {
-		color: var(--color-muted);
-		font-size: 0.68rem;
-	}
-
-	.eta-login-panel {
-		display: grid;
-		gap: 10px;
-		padding: 12px;
-		border: 1px solid var(--color-rule);
-		border-radius: var(--radius-card);
-		background: var(--color-paper-2);
-	}
-
-	.eta-login-panel p {
-		margin: 3px 0 0;
-		color: var(--color-muted);
-		font-size: var(--text-xs);
-		line-height: 1.5;
 	}
 
 	.model-confirm {
@@ -4018,14 +3662,6 @@
 
 		.model-source-row__checked {
 			display: none;
-		}
-
-		.eta-status-grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
-
-		.eta-account-row {
-			grid-template-columns: 32px minmax(0, 1fr) auto;
 		}
 
 		.preset-row {

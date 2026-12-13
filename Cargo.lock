@@ -368,7 +368,6 @@ dependencies = [
  "tokio",
  "tokio-cron-scheduler",
  "tokio-stream",
- "tokio-tungstenite",
  "tokio-util",
  "tower",
  "tower-http",
