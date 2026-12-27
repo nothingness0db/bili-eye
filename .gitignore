@@ -9,4 +9,3 @@ __pycache__/
 docs/.vitepress/cache
 docs/.vitepress/dist
 /AGENTS.md
-!/AGENTS.md

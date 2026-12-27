@@ -7,12 +7,13 @@ import argparse
 import csv
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-AGENTS = ROOT / "AGENTS.md"
+MINIMAL_FIXTURE = ROOT / "docs" / "agent-context" / "conditions" / "C-minimal.md"
 INVENTORY = ROOT / "docs" / "agent-context" / "inventory.csv"
 STATEMENTS = ROOT / "docs" / "agent-context" / "statements.csv"
 CATEGORIES = {
@@ -63,24 +64,30 @@ def load_csv(path: Path) -> list[dict[str, str]]:
 def run_checks() -> list[dict[str, object]]:
     results: list[dict[str, object]] = []
 
-    agents = AGENTS.read_text(encoding="utf-8")
+    agents = MINIMAL_FIXTURE.read_text(encoding="utf-8")
+    size = len(agents.encode("utf-8"))
     check(
-        len(AGENTS.read_bytes()) <= 600,
-        "root-agents-size",
-        f"{len(AGENTS.read_bytes())} bytes (limit 600)",
+        size <= 600,
+        "minimal-fixture-size",
+        f"{size} bytes (limit 600)",
         results,
     )
     check(
         all(marker in agents for marker in ["本地夹具", "不得削弱", "离线对比证据"]),
-        "root-agents-intent",
+        "minimal-fixture-intent",
         "contains the two non-generic safety judgments",
         results,
     )
-    check("```" not in agents, "root-agents-no-commands", "no embedded command blocks", results)
+    check("```" not in agents, "minimal-fixture-no-commands", "no embedded command blocks", results)
 
-    discovered = instruction_files()
+    if (ROOT / ".git").exists():
+        tracked = subprocess.check_output(["git", "ls-files", "--", "AGENTS.md"], cwd=ROOT)
+        ignored = subprocess.run(["git", "check-ignore", "-q", "--", "AGENTS.md"], cwd=ROOT)
+        check(not tracked and ignored.returncode == 0, "local-instructions", "AGENTS.md must be ignored and untracked", results)
+
+    discovered = [path for path in instruction_files() if path != "AGENTS.md"]
     check(
-        discovered == ["AGENTS.md"],
+        not discovered,
         "instruction-file-registry",
         f"found: {discovered}",
         results,

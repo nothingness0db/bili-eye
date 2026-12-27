@@ -1,5 +1,5 @@
 path,bytes,scope,status,reason
-AGENTS.md,284,agent-instruction,retained,Only two non-automatable safety judgments remain.
+AGENTS.md,0,agent-instruction,absent,Local instructions are excluded from version control.
 README.md,17183,mixed,user-document,Agent-operational excerpts were tested separately; product documentation remains for users.
 docs/args.md,1184,user-document,excluded,CLI reference is not agent guidance.
 docs/collection.md,1020,user-document,excluded,Collection lookup instructions are for users.
