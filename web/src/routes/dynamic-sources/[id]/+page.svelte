@@ -440,6 +440,16 @@
 				<ScanSearchIcon class="h-3.5 w-3.5" />
 				{scanningProfile ? '扫描中...' : '立即扫描账号数据'}
 			</Button>
+			<Button
+				size="sm"
+				variant="outline"
+				onclick={scanDeletedNow}
+				disabled={scanningDeleted}
+				class="flex items-center gap-2"
+			>
+				<ScanSearchIcon class="h-3.5 w-3.5" />
+				{scanningDeleted ? '触发中...' : '检查已删除动态'}
+			</Button>
 		</div>
 
 		<nav class="flex flex-wrap items-center gap-2 border-b pb-3" aria-label="动态源视图">
@@ -593,16 +603,6 @@
 						<Button
 							size="sm"
 							variant="outline"
-							onclick={scanDeletedNow}
-							disabled={scanningDeleted}
-							class="flex items-center gap-2"
-						>
-							<ScanSearchIcon class="h-3.5 w-3.5" />
-							{scanningDeleted ? '触发中...' : '检查动态删除'}
-						</Button>
-						<Button
-							size="sm"
-							variant="outline"
 							onclick={rescanAll}
 							disabled={rescanningAll || !canSyncReplies}
 							class="flex items-center gap-2"
@@ -628,12 +628,12 @@
 						<Table.Root>
 							<Table.Header>
 								<Table.Row>
-									<Table.Head class="w-[15%]">发布时间</Table.Head>
-									<Table.Head class="w-[18%]">类型</Table.Head>
-									<Table.Head>内容</Table.Head>
-									<Table.Head class="w-[8%]">归档时评论</Table.Head>
-									<Table.Head class="w-[12%]">状态</Table.Head>
-									<Table.Head class="w-[10%] text-right">操作</Table.Head>
+									<Table.Head>发布时间</Table.Head>
+									<Table.Head>类型</Table.Head>
+									<Table.Head class="w-full">内容</Table.Head>
+									<Table.Head>归档时评论</Table.Head>
+									<Table.Head>状态</Table.Head>
+									<Table.Head class="text-right">操作</Table.Head>
 								</Table.Row>
 							</Table.Header>
 							<Table.Body>
@@ -647,10 +647,10 @@
 												{dyn.dynType.replace('DYNAMIC_TYPE_', '')}
 											</Badge>
 										</Table.Cell>
-										<Table.Cell class="max-w-[300px]">
+										<Table.Cell class="max-w-0 min-w-40">
 											<button
 												type="button"
-												class="line-clamp-2 text-left text-sm hover:underline"
+												class="block w-full truncate text-left text-sm hover:underline"
 												onclick={() => openDetail(dyn.id)}
 											>
 												{dyn.content || '（无正文，查看详情）'}
