@@ -185,7 +185,9 @@ pub async fn mark_video_models_unavailable(
             .filter(video::Column::DeletedAt.is_null())
             .col_expr(video::Column::DeletedAt, Expr::value(chrono::Utc::now().naive_utc()));
     } else {
-        update = update.filter(video::Column::Valid.eq(true));
+        update = update
+            .filter(video::Column::Valid.eq(true).or(video::Column::DeletedAt.is_not_null()))
+            .col_expr(video::Column::DeletedAt, Expr::value(Option::<DateTime>::None));
     }
     Ok(update.exec(connection).await?.rows_affected)
 }

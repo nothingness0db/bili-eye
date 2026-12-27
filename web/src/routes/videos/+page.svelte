@@ -964,7 +964,8 @@
 			<AlertDialog.Description>
 				比对所选 UP 主的投稿列表，并逐条确认缺失或已失效的视频。明确删除的标记为<strong
 					>已删除</strong
-				>， 其他不可用的视频标记为<strong>失效</strong>，本地文件保留不动。<br />
+				>， 不可见或提示冲突的视频分别显示「不可见」或「待确认」，24
+				小时后可自动复查。本地文件保留不动。<br />
 				可在「有效性」中分别筛选「已删除」和「失效」。
 			</AlertDialog.Description>
 		</AlertDialog.Header>

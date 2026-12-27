@@ -68,7 +68,8 @@
 		downloadStatus: number[],
 		shouldDownload: boolean,
 		valid: boolean,
-		deletedAt?: string | null
+		deletedAt?: string | null,
+		retryCode?: number | null
 	): {
 		text: string;
 		tone: 'complete' | 'waiting' | 'failed' | 'neutral' | 'deleted';
@@ -77,7 +78,8 @@
 			return { text: '已删除', tone: 'deleted' };
 		}
 		if (!valid) {
-			return { text: '失效', tone: 'neutral' };
+			const text = retryCode === 62002 ? '不可见' : retryCode != null ? '待确认' : '失效';
+			return { text, tone: 'neutral' };
 		}
 		if (!shouldDownload) {
 			return { text: '跳过', tone: 'neutral' };
@@ -114,7 +116,8 @@
 		video.download_status,
 		video.should_download,
 		video.valid,
-		video.deleted_at
+		video.deleted_at,
+		video.availability_retry_code
 	);
 	$: completed = video.download_status.filter((status) => status === 7).length;
 	$: total = video.download_status.length;

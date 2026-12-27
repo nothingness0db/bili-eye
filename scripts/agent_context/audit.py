@@ -124,10 +124,22 @@ def run_checks() -> list[dict[str, object]]:
 
     deletion_source = read("crates/bili_sync/src/bilibili/error.rs")
     check(
-        "code == -404 || *code == 62012" in deletion_source
-        and "ErrorResponse { code: 62002" in deletion_source,
+        "-404 | 62012 | 62002" in deletion_source
+        and '(62012, "62012", true, false)' in deletion_source
+        and '(62012, "当前稿件up主设置为仅自见", true, false)' in deletion_source
+        and '(62012, "稿件已删除", true, true)' in deletion_source,
         "deletion-classification",
-        "62002 is unavailable while -404/62012 are deleted",
+        "62002 is unavailable and 62012 requires explicit deletion evidence",
+        results,
+    )
+
+    stats = read("crates/bili_sync/src/video_stats.rs")
+    check(
+        "Duration::from_secs(600)" in stats and "times.len() >= 3" in stats
+        and "overdue_rechecks_share_a_sliding_budget" in stats
+        and "allow_auto_recheck(retry_at)" in read("crates/bili_sync/src/workflow.rs"),
+        "visibility-recheck-budget",
+        "automatic rechecks share three slots per ten minutes",
         results,
     )
 

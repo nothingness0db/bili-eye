@@ -10,7 +10,7 @@ use futures::{Stream, StreamExt, TryStreamExt};
 use sea_orm::ActiveValue::Set;
 use sea_orm::entity::prelude::*;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
-use sea_orm::{IntoSimpleExpr, QueryOrder, TransactionTrait};
+use sea_orm::{IntoSimpleExpr, QueryOrder, QuerySelect, QueryTrait, TransactionTrait};
 use tokio::fs;
 
 use crate::adapter::{VideoSource, VideoSourceEnum};
@@ -193,6 +193,7 @@ pub async fn detect_deleted_videos(
     credential: &crate::bilibili::Credential,
     connection: &DatabaseConnection,
     try_upower_anyway: bool,
+    automatic: bool,
 ) -> Result<(usize, usize)> {
     let current_bvids = video_source.collect_current_bvids(bili_client, credential).await?;
     // 全部视频都参与评估（含已标记失效的，用于恢复误标）
@@ -215,6 +216,15 @@ pub async fn detect_deleted_videos(
         to_confirm.len()
     );
     for (idx, video_model) in to_confirm.iter().enumerate() {
+        if automatic
+            && let Some(status) = video_availability::Entity::find_by_id(&video_model.bvid)
+                .one(connection)
+                .await?
+            && let Some(retry_at) = status.retry_at
+            && !crate::video_stats::allow_auto_recheck(retry_at)
+        {
+            continue;
+        }
         // 不在投稿列表里：可能是动态来源的视频或被删除的视频，请求详情接口确认
         let video = Video::new(bili_client, video_model.bvid.as_str(), credential);
         match video.get_view_info().await {
@@ -284,10 +294,20 @@ pub async fn detect_deleted_videos(
     let deleted_count = confirmed_deleted_ids.len();
     let restored_count = restored_ids.len();
     if !restored_ids.is_empty() {
+        // 兼容没有缓存的旧失效记录。扫描期间若出现更新的不可用判定，不能覆盖。
         video::Entity::update_many()
             .filter(video::Column::Id.is_in(restored_ids))
+            .filter(video::Column::DeletedAt.is_null())
+            .filter(video::Column::Valid.eq(false))
+            .filter(
+                video::Column::Bvid.not_in_subquery(
+                    video_availability::Entity::find()
+                        .select_only()
+                        .column(video_availability::Column::Bvid)
+                        .into_query(),
+                ),
+            )
             .col_expr(video::Column::Valid, Expr::value(true))
-            .col_expr(video::Column::DeletedAt, Expr::value(Option::<DateTime>::None))
             .exec(connection)
             .await?;
     }

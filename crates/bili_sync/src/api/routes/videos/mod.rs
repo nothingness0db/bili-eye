@@ -312,13 +312,14 @@ fn checked_selection(ids: &[i32], kind: &str) -> Result<HashSet<i32>, ApiError> 
 }
 
 /// 执行删除检测：等待当前视频任务结束后逐源检查，风控时提前终止本轮。
-/// trigger 用于日志区分手动/自动触发；调用方需持有 SCAN_DEAD_LOCK 防止并发。
+/// 自动触发遵守不可见视频复查预算；调用方需持有 SCAN_DEAD_LOCK 防止并发。
 pub(crate) async fn execute_delete_scan(
     sources: Vec<VideoSourceEnum>,
     bili_client: Arc<BiliClient>,
     connection: DatabaseConnection,
-    trigger: &str,
+    automatic: bool,
 ) {
+    let trigger = if automatic { "自动" } else { "手动" };
     let planned = sources.len();
     // 独立初始化 wbi 签名密钥（启动后未跑过定时任务时全局密钥可能尚未初始化）
     {
@@ -350,6 +351,7 @@ pub(crate) async fn execute_delete_scan(
             &config.credential,
             &connection,
             config.try_upower_anyway,
+            automatic,
         )
         .await
         {
@@ -407,7 +409,7 @@ pub async fn scan_deleted_videos(
     };
     // 后台执行：排队等当前视频任务结束后再跑，不与周期任务抢 API 额度
     tokio::spawn(async move {
-        execute_delete_scan(sources, bili_client, connection, "手动").await;
+        execute_delete_scan(sources, bili_client, connection, false).await;
         // dedup_guard 在任务完成后释放，允许下一次触发
         drop(dedup_guard);
     });
@@ -458,7 +460,7 @@ pub async fn auto_delete_scan_worker(connection: DatabaseConnection, bili_client
             total: sources.len(),
             ..Default::default()
         };
-        execute_delete_scan(sources, bili_client.clone(), connection.clone(), "自动").await;
+        execute_delete_scan(sources, bili_client.clone(), connection.clone(), true).await;
         // _dedup_guard 在本轮结束后释放
     }
 }
@@ -571,6 +573,7 @@ async fn clear_and_reset_video_status_locked(
             cover: video_info.cover,
             valid: video_info.valid,
             deleted_at: video_info.deleted_at,
+            availability_retry_code: None,
             should_download: video_info.should_download,
             download_status: video_info.download_status,
             collection_id: video_info.collection_id,
@@ -1151,6 +1154,41 @@ mod tests {
             page: None,
             page_size: None,
         }
+    }
+
+    #[tokio::test]
+    async fn video_list_tracks_visibility_rechecks() -> Result<()> {
+        let db = Database::connect("sqlite::memory:").await?;
+        Migrator::up(&db, None).await?;
+        video::Model {
+            id: 1,
+            bvid: "BVtest".into(),
+            valid: true,
+            ..Default::default()
+        }
+        .into_active_model()
+        .insert(&db)
+        .await?;
+        for (code, message, expected) in [
+            (62012, "稿件已删除", None),
+            (62012, "62012", Some(62012)),
+            (62012, "当前稿件up主设置为仅自见", Some(62012)),
+            (-404, "作者设置为不可见", Some(-404)),
+            (62002, "稿件不可见", Some(62002)),
+        ] {
+            let error = crate::bilibili::BiliError::ErrorResponse {
+                code,
+                message: Some(message.into()),
+                response: "{}".into(),
+            };
+            crate::video_stats::record_video_unavailable("BVtest", &error, &db).await?;
+            let json = video_list_json(&db, unfiltered_videos_request()).await?;
+            let video = &json["data"]["videos"][0];
+            assert_eq!(video["valid"], false);
+            assert_eq!(serde_json::Value::is_null(&video["deleted_at"]), expected.is_some());
+            assert_eq!(video["availability_retry_code"], serde_json::json!(expected));
+        }
+        Ok(())
     }
 
     #[tokio::test]

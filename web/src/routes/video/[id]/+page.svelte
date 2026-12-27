@@ -315,7 +315,8 @@
 								download_status: pageInfo.download_status,
 								should_download: videoData.video.should_download,
 								valid: videoData.video.valid,
-								deleted_at: videoData.video.deleted_at
+								deleted_at: videoData.video.deleted_at,
+								availability_retry_code: videoData.video.availability_retry_code
 							}}
 							mode="page"
 							showActions={false}

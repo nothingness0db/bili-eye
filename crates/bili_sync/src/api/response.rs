@@ -216,6 +216,11 @@ pub struct VideoInfo {
     /// 被标记为已删除的时间，null 表示未被标记
     #[serde(serialize_with = "serialize_optional_utc")]
     pub deleted_at: Option<DateTime>,
+    /// 仅提供等待复查的原因，避免将下载权限不足也展示成作者隐藏。
+    #[sea_orm(
+        from_expr = "sea_orm::sea_query::Expr::cust(\"(SELECT error_code FROM video_availability a WHERE a.bvid = video.bvid AND a.retry_at IS NOT NULL)\")"
+    )]
+    pub availability_retry_code: Option<i64>,
     pub should_download: bool,
     #[serde(serialize_with = "serde_video_download_status")]
     pub download_status: u32,

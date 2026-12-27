@@ -42,15 +42,36 @@ impl BiliError {
         false
     }
 
-    /// 稿件已删除/不存在：-404 为旧版返回码，62012 为新版返回码
-    /// 62002「稿件不可见」仅表示当前不可用，不算删除。
+    /// 62012 也可能对应「当前稿件up主设置为仅自见」，纯数字提示不能证明删除。
     pub fn is_video_not_found(&self) -> bool {
-        matches!(self, BiliError::ErrorResponse { code, .. } if *code == -404 || *code == 62012)
+        let Self::ErrorResponse { code, message, .. } = self else {
+            return false;
+        };
+        let message = message.as_deref().unwrap_or_default();
+        if ["不可见", "仅自见", "仅自己可见", "仅作者可见", "私密", "隐藏"]
+            .iter()
+            .any(|hint| message.contains(hint))
+        {
+            return false;
+        }
+        match *code {
+            -404 => true,
+            62012 => ["已删除", "已被删除", "已被作者删除", "已被UP主删除"]
+                .iter()
+                .any(|hint| message.contains(hint)),
+            _ => false,
+        }
     }
 
     /// 明确不可用的视频可标记失效；网络、权限和风控错误不属于视频失效。
     pub fn is_video_unavailable(&self) -> bool {
-        self.is_video_not_found() || matches!(self, BiliError::ErrorResponse { code: 62002, .. })
+        matches!(
+            self,
+            Self::ErrorResponse {
+                code: -404 | 62012 | 62002,
+                ..
+            }
+        )
     }
 }
 
@@ -69,11 +90,33 @@ mod tests {
     }
 
     #[test]
+    fn visibility_hints_never_confirm_deletion_or_override_risk_control() {
+        for (code, message, unavailable, deleted) in [
+            (-404, "作者设置为不可见", true, false),
+            (62012, "仅自己可见", true, false),
+            (62012, "当前稿件up主设置为仅自见", true, false),
+            (-404, "当前稿件up主设置为仅自见", true, false),
+            (62012, "62012", true, false),
+            (62012, "稿件已删除", true, true),
+            (62002, "稿件不可见", true, false),
+            (-403, "稿件不可见", false, false),
+            (-503, "稿件已删除", false, false),
+        ] {
+            let err = serde_json::json!({"code":code,"message":message})
+                .validate()
+                .unwrap_err();
+            let err = err.downcast_ref::<BiliError>().unwrap();
+            assert_eq!(err.is_video_unavailable(), unavailable);
+            assert_eq!(err.is_video_not_found(), deleted);
+        }
+    }
+
+    #[test]
     fn invisible_videos_are_unavailable_but_not_deleted() {
         for (code, unavailable, deleted) in [
             (62002, true, false),
             (-404, true, true),
-            (62012, true, true),
+            (62012, true, false),
             (-403, false, false),
             (-503, false, false),
         ] {

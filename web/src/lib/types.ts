@@ -43,6 +43,7 @@ export interface VideoInfo {
 	cover?: string;
 	valid: boolean;
 	deleted_at?: string | null;
+	availability_retry_code?: number | null;
 	should_download: boolean;
 	download_status: [number, number, number, number, number];
 	collection_id?: number;

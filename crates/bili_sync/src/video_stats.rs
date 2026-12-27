@@ -1,5 +1,6 @@
+use std::collections::VecDeque;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use bili_sync_entity::{video, video_availability, video_stat};
@@ -8,6 +9,7 @@ use sea_orm::ActiveValue::Set;
 use sea_orm::sea_query::{Expr, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait, QueryFilter, Statement,
+    TransactionTrait,
 };
 
 use crate::bilibili::{BiliClient, BiliError, Credential, Video, VideoInfo};
@@ -16,8 +18,28 @@ use crate::utils::model::mark_video_models_unavailable;
 // 所有新增的视频采样串行节流，避免多个动态源的手动同步叠加请求速度。
 static SAMPLE_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
+// 定时删除检测与各来源统计共享额度。到期积压只延后，不阻塞普通视频。
+static RECHECKS: parking_lot::Mutex<VecDeque<Instant>> = parking_lot::Mutex::new(VecDeque::new());
+
+fn reserve_recheck(times: &mut VecDeque<Instant>, now: Instant) -> bool {
+    const WINDOW: Duration = Duration::from_secs(600);
+    while times.front().is_some_and(|t| now.duration_since(*t) >= WINDOW) {
+        times.pop_front();
+    }
+    if times.len() >= 3 {
+        return false;
+    }
+    times.push_back(now);
+    true
+}
+
+pub(crate) fn allow_auto_recheck(retry_at: chrono::NaiveDateTime) -> bool {
+    retry_at <= Utc::now().naive_utc() && reserve_recheck(&mut RECHECKS.lock(), Instant::now())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum SampleDecision {
+    Recheck,
     Fetch,
     Deleted,
     Invisible,
@@ -38,14 +60,18 @@ async fn sample_decision(bvid: &str, now: DateTime<Utc>, db: &DatabaseConnection
         return Ok(match status.retry_at {
             None => SampleDecision::Deleted,
             Some(retry_at) if retry_at > now.naive_utc() => SampleDecision::Invisible,
-            Some(_) => SampleDecision::Fetch,
+            Some(_) => SampleDecision::Recheck,
         });
     }
     Ok(SampleDecision::Fetch)
 }
 
 /// 日常采样、详情扫描和手动检查共享不可用状态，按 BV 号跨源生效。
-pub async fn record_video_unavailable(bvid: &str, error: &BiliError, db: &impl ConnectionTrait) -> Result<u64> {
+pub async fn record_video_unavailable(
+    bvid: &str,
+    error: &BiliError,
+    db: &(impl ConnectionTrait + TransactionTrait),
+) -> Result<u64> {
     let BiliError::ErrorResponse { code, .. } = error else {
         anyhow::bail!("video availability requires an API error");
     };
@@ -55,15 +81,8 @@ pub async fn record_video_unavailable(bvid: &str, error: &BiliError, db: &impl C
     );
     let now = Utc::now();
     let deleted = error.is_video_not_found();
-    // 手动复查仍不可见时，不能把此前已确认删除降级成可自动重试。
-    if !deleted
-        && video_availability::Entity::find_by_id(bvid)
-            .one(db)
-            .await?
-            .is_some_and(|status| status.retry_at.is_none())
-    {
-        return mark_video_models_unavailable(video::Column::Bvid.eq(bvid), false, db).await;
-    }
+    // 同一 BV 的缓存与跨源视频行一起提交。新返回的不可见状态允许解除旧删除标记。
+    let txn = db.begin().await?;
     video_availability::Entity::insert(video_availability::ActiveModel {
         bvid: Set(bvid.into()),
         error_code: Set(*code),
@@ -79,9 +98,11 @@ pub async fn record_video_unavailable(bvid: &str, error: &BiliError, db: &impl C
             ])
             .to_owned(),
     )
-    .exec(db)
+    .exec(&txn)
     .await?;
-    mark_video_models_unavailable(video::Column::Bvid.eq(bvid), deleted, db).await
+    let changed = mark_video_models_unavailable(video::Column::Bvid.eq(bvid), deleted, &txn).await?;
+    txn.commit().await?;
+    Ok(changed)
 }
 
 /// 成功复查后清除暂停状态，并按实际下载权限恢复有效性，保留下载和过滤规则。
@@ -89,9 +110,10 @@ pub async fn record_video_available(
     bvid: &str,
     info: &VideoInfo,
     try_upower_anyway: bool,
-    db: &impl ConnectionTrait,
+    db: &(impl ConnectionTrait + TransactionTrait),
 ) -> Result<()> {
-    let cleared = video_availability::Entity::delete_by_id(bvid).exec(db).await?;
+    let txn = db.begin().await?;
+    let cleared = video_availability::Entity::delete_by_id(bvid).exec(&txn).await?;
     let mut update = video::Entity::update_many().filter(video::Column::Bvid.eq(bvid));
     if cleared.rows_affected == 0 {
         // 兼容状态缓存表创建前的删除记录；详情已确认可见时，删除标记必须独立清除。
@@ -107,8 +129,9 @@ pub async fn record_video_available(
             video::Column::DeletedAt,
             Expr::value(Option::<chrono::NaiveDateTime>::None),
         )
-        .exec(db)
+        .exec(&txn)
         .await?;
+    txn.commit().await?;
     if cleared.rows_affected > 0 || restored.rows_affected > 0 {
         info!("视频 {} 已恢复可见，恢复统计采样，保留本地文件和历史统计", bvid);
     }
@@ -190,21 +213,26 @@ pub async fn sample_video(
     try_upower_anyway: bool,
 ) -> Result<Option<bool>> {
     let _guard = SAMPLE_LOCK.lock().await;
-    match sample_decision(bvid, Utc::now(), db).await? {
+    let decision = sample_decision(bvid, Utc::now(), db).await?;
+    match decision {
         SampleDecision::Deleted | SampleDecision::Invisible => return Ok(Some(false)),
-        SampleDecision::Fetch => {}
+        SampleDecision::Recheck | SampleDecision::Fetch => {}
     }
-    if video_stat::Entity::find()
-        .filter(video_stat::Column::Bvid.eq(bvid))
-        .filter(
-            video_stat::Column::RecordedAt
-                .gte(std::cmp::min(since, Utc::now() - chrono::Duration::hours(1)).naive_utc()),
-        )
-        .one(db)
-        .await?
-        .is_some()
+    if decision == SampleDecision::Fetch
+        && video_stat::Entity::find()
+            .filter(video_stat::Column::Bvid.eq(bvid))
+            .filter(
+                video_stat::Column::RecordedAt
+                    .gte(std::cmp::min(since, Utc::now() - chrono::Duration::hours(1)).naive_utc()),
+            )
+            .one(db)
+            .await?
+            .is_some()
     {
         return Ok(Some(true));
+    }
+    if decision == SampleDecision::Recheck && !reserve_recheck(&mut RECHECKS.lock(), Instant::now()) {
+        return Ok(Some(false));
     }
     let _priority = crate::utils::task_priority::background_permit().await;
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -261,6 +289,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn overdue_rechecks_share_a_sliding_budget() {
+        let start = Instant::now();
+        let mut times = VecDeque::new();
+        for secs in [0, 20, 40] {
+            assert!(reserve_recheck(&mut times, start + Duration::from_secs(secs)));
+        }
+        assert!(!reserve_recheck(&mut times, start + Duration::from_secs(599)));
+        assert!(reserve_recheck(&mut times, start + Duration::from_secs(600)));
+        assert!(!reserve_recheck(&mut times, start + Duration::from_secs(601)));
+    }
 
     async fn save_sample_result(
         bvid: &str,
@@ -441,7 +481,7 @@ mod tests {
             sample_decision(bvid, retry_at - chrono::Duration::seconds(1), &db).await?,
             SampleDecision::Invisible
         );
-        assert_eq!(sample_decision(bvid, retry_at, &db).await?, SampleDecision::Fetch);
+        assert_eq!(sample_decision(bvid, retry_at, &db).await?, SampleDecision::Recheck);
         // 暂停状态优先于旧快照，不发网络请求，跨视频源也生效。
         assert_eq!(
             sample_video(bvid, Utc::now(), &BiliClient::new(), &Credential::default(), &db, false).await?,
@@ -451,8 +491,7 @@ mod tests {
         assert_eq!(save_sample_result(bvid, error(-404), &db).await?, Some(false));
         let deleted_at = video::Entity::find_by_id(1).one(&db).await?.unwrap().deleted_at;
         assert!(deleted_at.is_some());
-        assert_eq!(save_sample_result(bvid, error(62012), &db).await?, Some(false));
-        assert_eq!(save_sample_result(bvid, error(62002), &db).await?, Some(false));
+        assert_eq!(save_sample_result(bvid, error(-404), &db).await?, Some(false));
         assert_eq!(
             sample_decision(bvid, Utc::now() + chrono::Duration::days(365), &db).await?,
             SampleDecision::Deleted
@@ -476,7 +515,17 @@ mod tests {
         assert!(video::Entity::find_by_id(3).one(&db).await?.unwrap().valid);
         assert_eq!(page::Entity::find_by_id(1).one(&db).await?, Some(saved_page));
         assert_eq!(video_stat::Entity::find().count(&db).await?, 1);
-        // 手动检查成功可解除确认删除的暂停状态，不需要重新创建本地记录。
+        // 复查发现只是不可见，跨源清除旧删除时间，到期前不请求。
+        assert_eq!(save_sample_result(bvid, error(62002), &db).await?, Some(false));
+        let status = video_availability::Entity::find_by_id(bvid).one(&db).await?.unwrap();
+        let retry = status.retry_at.unwrap().and_utc();
+        assert_eq!(retry.naive_utc() - status.checked_at, chrono::Duration::hours(24));
+        assert_eq!(sample_decision(bvid, Utc::now(), &db).await?, SampleDecision::Invisible);
+        assert_eq!(sample_decision(bvid, retry, &db).await?, SampleDecision::Recheck);
+        for id in [1, 2] {
+            let row = video::Entity::find_by_id(id).one(&db).await?.unwrap();
+            assert!(!row.valid && row.deleted_at.is_none());
+        }
         save_sample_result(bvid, Ok(detail(json!({"view": 43}))), &db).await?;
         assert_eq!(sample_decision(bvid, Utc::now(), &db).await?, SampleDecision::Fetch);
         for row in video::Entity::find()
@@ -549,7 +598,7 @@ mod tests {
         Migrator::up(&db, None).await?;
         let missing = BiliError::ErrorResponse {
             code: 62012,
-            message: None,
+            message: Some("稿件已删除".into()),
             response: "{}".into(),
         };
         // 动态源里没有下载记录的视频，也应在确认删除后停止采样。
@@ -601,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             sample_decision("BV1invisible-dynamic", paused.retry_at.unwrap().and_utc(), &db).await?,
-            SampleDecision::Fetch
+            SampleDecision::Recheck
         );
         assert_eq!(video::Entity::find().count(&db).await?, 1);
         record_video_unavailable(bvid, &invisible, &db).await?;
@@ -641,7 +690,7 @@ mod tests {
         record_video_unavailable("BV1invisible", &invisible, &db).await?;
         let deleted = BiliError::ErrorResponse {
             code: 62012,
-            message: None,
+            message: Some("稿件已删除".into()),
             response: "{}".into(),
         };
         record_video_unavailable("BV1deleted", &deleted, &db).await?;
